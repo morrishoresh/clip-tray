@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import ServiceManagement
 import SwiftUI
 
@@ -12,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
     private let store: ClipboardStore
     private let selection: TraySelection
     private let areaCapture = AreaCapture()
+    private var trayHotKey: HotKey?
     /// Items of the current drag out of the tray, counted in UsageStats if dropped.
     private var draggedItems: [ClipItem] = []
 
@@ -27,6 +29,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
             button.image = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: "ClipTray")
             button.action = #selector(toggleTray(_:))
             button.target = self
+            button.toolTip = "ClipTray (⇧⌘V)"
+        }
+        trayHotKey = HotKey(keyCode: kVK_ANSI_V, modifiers: cmdKey | shiftKey) { [weak self] in
+            guard let self, let button = statusItem.button else { return }
+            toggleTray(button)
         }
         enableLaunchAtLoginOnFirstRun()
         // The area-capture shortcut needs Accessibility to see keys in other apps; ask up front.
@@ -44,7 +51,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
 
     // MARK: - Tray
 
-    /// The tray closes on Escape, pasting an item, or clicking the status item again,
+    /// Opened by clicking the status item or pressing ⇧⌘V anywhere.
+    /// The tray closes on Escape, pasting an item, clicking the status item or pressing ⇧⌘V again,
     /// but not when another app is activated, so items can be dragged out to that app.
     @objc private func toggleTray(_ sender: NSStatusBarButton) {
         if panel != nil {

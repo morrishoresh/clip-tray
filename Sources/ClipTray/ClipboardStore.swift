@@ -81,8 +81,9 @@ final class ClipboardStore: ObservableObject {
         let history = history
         indexQueue.async { [weak self] in
             let text = history.loadText(item.id) ?? {
-                let text = ContentText.extract(from: item)
-                history.saveText(text, id: item.id)
+                let (text, complete) = ContentText.extract(from: item)
+                // Files that couldn't be opened are tried again on the next launch.
+                if complete { history.saveText(text, id: item.id) }
                 return text
             }()
             DispatchQueue.main.async {

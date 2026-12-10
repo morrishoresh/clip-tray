@@ -35,7 +35,10 @@ final class ClipHistory {
 
     private func itemURL(_ id: UUID) -> URL { directory.appendingPathComponent("\(id.uuidString).plist") }
 
-    private func textURL(_ id: UUID) -> URL { directory.appendingPathComponent("\(id.uuidString).txt") }
+    /// Named with ContentText.version, so text saved by an older version is not used and gets deleted by `load`.
+    private func textURL(_ id: UUID) -> URL {
+        directory.appendingPathComponent("\(id.uuidString).v\(ContentText.version).txt")
+    }
 
     /// Text saved by `saveText`; nil if the item has not been indexed. Safe to call from any thread.
     func loadText(_ id: UUID) -> String? {
