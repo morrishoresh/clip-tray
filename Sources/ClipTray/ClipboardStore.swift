@@ -15,6 +15,8 @@ final class ClipboardStore: ObservableObject {
         }
     }
     static let capacityChoices = [25, 50, 100, 200, 500]
+    /// Allowed custom sizes. Every item stays in memory, so the top is kept modest.
+    static let capacityRange = 1...5000
     private var lastChangeCount: Int
     private var timer: Timer?
     private let history = ClipHistory()

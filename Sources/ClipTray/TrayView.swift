@@ -155,8 +155,12 @@ final class TraySelection: ObservableObject {
         pendingClear = nil
     }
 
+    /// The footer shows the custom history size field; AppDelegate's key monitor leaves keys to it.
+    @Published var isEditingCapacity = false
+
     func reset() {
         cancelPendingClear()
+        isEditingCapacity = false
         dropTargeted = false
         query = ""
         kindFilter = nil
@@ -181,6 +185,14 @@ enum TrayGrouping: String, CaseIterable {
 
 private final class FooterState: ObservableObject {
     @Published var launchAtLogin = SMAppService.mainApp.status == .enabled
+    /// Custom history size being typed.
+    @Published var capacityText = ""
+    /// Why the typed size was refused.
+    @Published var capacityProblem: String?
+}
+
+private enum TrayField {
+    case search, capacity
 }
 
 
@@ -195,7 +207,7 @@ struct TrayView: View {
 
     @StateObject private var footer = FooterState()
     @StateObject private var scroller = TrayScroller()
-    @FocusState private var searchFocused: Bool
+    @FocusState private var focus: TrayField?
 
     static let cardWidth: CGFloat = 150
     static let cardHeight: CGFloat = 156
@@ -221,7 +233,7 @@ struct TrayView: View {
                 }
                 .padding([.horizontal, .top], Self.padding)
                 // The panel becomes key only after it is shown.
-                .onAppear { DispatchQueue.main.async { searchFocused = true } }
+                .onAppear { DispatchQueue.main.async { focus = .search } }
             }
             if store.items.isEmpty {
                 VStack(spacing: 8) {
@@ -283,7 +295,20 @@ struct TrayView: View {
             HStack {
                 settingsMenu
                 Spacer()
-                if shortcut.isRecording {
+                if selection.isEditingCapacity {
+                    Text("Keep the last")
+                    TextField("", text: $footer.capacityText)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 56)
+                        .focused($focus, equals: .capacity)
+                        .onSubmit(applyCapacity)
+                    Text("items")
+                    if let problem = footer.capacityProblem {
+                        Text(problem).foregroundColor(.red)
+                    }
+                    Button("Set", action: applyCapacity)
+                    Button("Cancel", action: endCapacityEditing)
+                } else if shortcut.isRecording {
                     Text(shortcut.problem ?? "Press the new shortcut for opening the tray · Esc cancels")
                         .foregroundColor(shortcut.problem == nil ? .accentColor : .red)
                     Button("Cancel") { shortcut.cancelRecording() }
@@ -304,6 +329,8 @@ struct TrayView: View {
             .padding(.vertical, 8)
         }
         .frame(width: width)
+        // Also when Escape closes the custom history size field, via AppDelegate.
+        .onChange(of: selection.isEditingCapacity) { editing in if !editing { focus = .search } }
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(Color.accentColor, lineWidth: selection.dropTargeted ? 3 : 0)
@@ -313,16 +340,24 @@ struct TrayView: View {
     private var settingsMenu: some View {
         Menu {
             Toggle("Launch at Login", isOn: $footer.launchAtLogin)
-            Picker("History Size", selection: Binding(get: { store.capacity }, set: { capacity in
-                store.capacity = capacity
-                forgetRemovedMarks()
-            })) {
-                ForEach(ClipboardStore.capacityChoices, id: \.self) { Text("\($0) items").tag($0) }
+            Picker("History Size", selection: Binding(get: { store.capacity }, set: setCapacity)) {
+                // A custom size is listed too, so it gets the checkmark.
+                ForEach(Array(Set(ClipboardStore.capacityChoices + [store.capacity])).sorted(), id: \.self) {
+                    Text("\($0) items").tag($0)
+                }
+            }
+            Button("Custom History Size…") {
+                shortcut.cancelRecording()
+                footer.capacityText = "\(store.capacity)"
+                footer.capacityProblem = nil
+                selection.isEditingCapacity = true
+                DispatchQueue.main.async { focus = .capacity }
             }
             Divider()
             Button(shortcut.isRegistered
                    ? "Change Shortcut (\(shortcut.combo.display))…"
                    : "Change Shortcut (\(shortcut.combo.display) is used by another app)…") {
+                endCapacityEditing()
                 shortcut.startRecording()
             }
             Button("Reset Shortcut to \(TrayShortcut.Combo.standard.display)") { shortcut.resetToStandard() }
@@ -343,13 +378,32 @@ struct TrayView: View {
         .onChange(of: footer.launchAtLogin, perform: setLaunchAtLogin)
     }
 
+    private func setCapacity(_ capacity: Int) {
+        store.capacity = capacity
+        forgetRemovedMarks()
+    }
+
+    private func applyCapacity() {
+        let range = ClipboardStore.capacityRange
+        guard let capacity = Int(footer.capacityText.trimmingCharacters(in: .whitespaces)), range.contains(capacity) else {
+            footer.capacityProblem = "Enter \(range.lowerBound)–\(range.upperBound)"
+            return
+        }
+        setCapacity(capacity)
+        endCapacityEditing()
+    }
+
+    private func endCapacityEditing() {
+        selection.isEditingCapacity = false
+    }
+
     private var searchField: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
             TextField("Search", text: $selection.query)
                 .textFieldStyle(.plain)
-                .focused($searchFocused)
+                .focused($focus, equals: .search)
             if !selection.query.isEmpty {
                 Button { selection.query = "" } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)

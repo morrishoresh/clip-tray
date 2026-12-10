@@ -101,6 +101,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
     /// search field, as do ←/→ with a modifier.
     private func handleKey(_ event: NSEvent) -> Bool {
         if shortcut.record(event) { return true }
+        // Typing a custom history size: keys go to its field, which applies on Return; Escape closes it.
+        if selection.isEditingCapacity, !event.modifierFlags.contains(.command) {
+            if event.keyCode == 53 { selection.isEditingCapacity = false }
+            return event.keyCode == 53
+        }
         let items = selection.visible(store.items)
         let last = max(items.count - 1, 0)
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
