@@ -5,13 +5,11 @@ final class ClipboardStore: ObservableObject {
     @Published private(set) var items: [ClipItem] = []
 
     private let pasteboard = NSPasteboard.general
-    /// Most items kept; older ones are dropped. Kept across launches.
+    /// Most items kept besides favorites; older ones are dropped. Kept across launches.
     @Published var capacity = UserDefaults.standard.object(forKey: "capacity") as? Int ?? 50 {
         didSet {
             UserDefaults.standard.set(capacity, forKey: "capacity")
-            guard items.count > capacity else { return }
-            items.removeLast(items.count - capacity)
-            history.save(items)
+            if trim() { history.save(items) }
         }
     }
     static let capacityChoices = [25, 50, 100, 200, 500]
@@ -69,7 +67,7 @@ final class ClipboardStore: ObservableObject {
             if movingExisting { moveToFront(existing) }
         } else {
             items.insert(item, at: 0)
-            if items.count > capacity { items.removeLast(items.count - capacity) }
+            trim()
             history.save(items)
             indexContent(item)
         }
@@ -108,6 +106,26 @@ final class ClipboardStore: ObservableObject {
         pasteboard.writeObjects(items.flatMap { $0.pasteboardItems() })
         lastChangeCount = pasteboard.changeCount
         for item in items.reversed() { moveToFront(item) }
+    }
+
+    /// Drops the oldest items that are not favorites until at most `capacity` of them are left. Returns whether any were dropped.
+    @discardableResult
+    private func trim() -> Bool {
+        var excess = items.filter { !$0.isFavorite }.count - capacity
+        guard excess > 0 else { return false }
+        for index in items.indices.reversed() where excess > 0 && !items[index].isFavorite {
+            items.remove(at: index)
+            excess -= 1
+        }
+        return true
+    }
+
+    func setFavorite(_ items: [ClipItem], _ favorite: Bool) {
+        items.forEach { $0.isFavorite = favorite }
+        // Unmarking favorites may leave more items than the history size.
+        if !favorite { trim() }
+        history.save(self.items)
+        objectWillChange.send()
     }
 
     func remove(_ item: ClipItem) {

@@ -64,13 +64,13 @@ final class TraySelection: ObservableObject {
         didSet { if query != oldValue { index = 0 } }
     }
 
-    /// Only cards of this type are shown; nil shows all.
-    @Published var kindFilter: ClipItem.Kind? {
-        didSet { if kindFilter != oldValue { index = 0 } }
+    /// Tab: all cards, favorites, or one type.
+    @Published var filter = TrayFilter.all {
+        didSet { if filter != oldValue { index = 0 } }
     }
 
     /// Types offered by the type filter, in its order: most used first, then in `defaultFilterKinds` order.
-    /// ⌘2…⌘5 pick them, ⌘1 shows all. Sorted when the tray opens and when the learning is reset, not on every use,
+    /// ⌘2…⌘5 pick them, ⌘1 shows all, ⌘6 favorites. Sorted when the tray opens and when the learning is reset, not on every use,
     /// so the buttons don't move under the pointer.
     @Published private(set) var filterKinds = TraySelection.defaultFilterKinds
 
@@ -94,12 +94,23 @@ final class TraySelection: ObservableObject {
         }
     }
 
-    /// Cards shown, in display order: items of `kindFilter` matching `query`, newest first or by app (`grouping`).
+    /// Card size; the tray grows with it. Kept across launches.
+    @Published var tileSize = TileSize(rawValue: UserDefaults.standard.string(forKey: "tileSize") ?? "") ?? .small {
+        didSet {
+            guard tileSize != oldValue else { return }
+            UserDefaults.standard.set(tileSize.rawValue, forKey: "tileSize")
+        }
+    }
+
+    /// Tabs in order, for ⌘1…⌘6.
+    var filters: [TrayFilter] { [.all] + filterKinds.map(TrayFilter.kind) + [.favorites] }
+
+    /// Cards shown, in display order: items of `filter` matching `query`, newest first or by app (`grouping`).
     /// `index` counts in this order.
     func visible(_ items: [ClipItem]) -> [ClipItem] {
         let words = query.split(whereSeparator: \.isWhitespace)
         let matching = items.filter { item in
-            (kindFilter == nil || item.kind == kindFilter) && words.allSatisfy { item.matches(String($0)) }
+            filter.includes(item) && words.allSatisfy { item.matches(String($0)) }
         }
         guard grouping == .app else { return matching }
         // Cards of one app together, the most used app first; equally used apps by their newest card.
@@ -163,12 +174,32 @@ final class TraySelection: ObservableObject {
         isEditingCapacity = false
         dropTargeted = false
         query = ""
-        kindFilter = nil
+        filter = .all
         sortFilterKinds()
         index = 0
         marked = []
         rangeStart = nil
         bandBase = []
+    }
+}
+
+enum TrayFilter: Hashable {
+    case all, favorites, kind(ClipItem.Kind)
+
+    var label: String {
+        switch self {
+        case .all: return "All"
+        case .favorites: return "Favorites"
+        case .kind(let kind): return kind.name
+        }
+    }
+
+    func includes(_ item: ClipItem) -> Bool {
+        switch self {
+        case .all: return true
+        case .favorites: return item.isFavorite
+        case .kind(let kind): return item.kind == kind
+        }
     }
 }
 
@@ -181,6 +212,35 @@ enum TrayGrouping: String, CaseIterable {
         case .app: return "App"
         }
     }
+}
+
+enum TileSize: String, CaseIterable {
+    case small, medium, large, extraLarge
+
+    var label: String {
+        switch self {
+        case .small: return "Small"
+        case .medium: return "Medium"
+        case .large: return "Large"
+        case .extraLarge: return "Extra Large"
+        }
+    }
+
+    /// Relative to small. Extra large keeps the preview within the 240-point thumbnails ClipItem makes.
+    private var scale: CGFloat {
+        switch self {
+        case .small: return 1
+        case .medium: return 1.2
+        case .large: return 1.4
+        case .extraLarge: return 1.6
+        }
+    }
+
+    var cardWidth: CGFloat { (150 * scale).rounded() }
+    var cardHeight: CGFloat { (156 * scale).rounded() }
+    /// The card's height less its title, detail line, spacing and padding.
+    var previewHeight: CGFloat { cardHeight - 60 }
+    var textSize: CGFloat { (13 * scale).rounded() }
 }
 
 private final class FooterState: ObservableObject {
@@ -209,12 +269,12 @@ struct TrayView: View {
     @StateObject private var scroller = TrayScroller()
     @FocusState private var focus: TrayField?
 
-    static let cardWidth: CGFloat = 150
-    static let cardHeight: CGFloat = 156
     static let columns = 4
     private static let spacing: CGFloat = 10
     private static let padding: CGFloat = 12
     private static let visibleRows = 3
+    /// Search field, filters and footer, kept on screen along with the grid.
+    private static let chromeHeight: CGFloat = 140
     /// Pointer within this distance of the top or bottom of the grid scrolls it, faster nearer the edge.
     private static let edgeZone: CGFloat = 50
     private static let maxScrollSpeed: CGFloat = 900
@@ -222,42 +282,42 @@ struct TrayView: View {
     var body: some View {
         let items = selection.visible(store.items)
         VStack(spacing: 0) {
-            if !store.items.isEmpty {
-                VStack(spacing: 8) {
-                    searchField
-                    HStack {
-                        kindPicker
-                        Spacer()
-                        groupPicker
-                    }
+            if store.items.isEmpty {
+                // As tall as the tray with one card: the controls are laid out but hidden.
+                VStack(spacing: 0) {
+                    controls.hidden().disabled(true)
+                    Color.clear.frame(height: gridHeight(count: 1))
                 }
-                .padding([.horizontal, .top], Self.padding)
-                // The panel becomes key only after it is shown.
-                .onAppear { DispatchQueue.main.async { focus = .search } }
+                .overlay(
+                    VStack(spacing: 8) {
+                        Image(systemName: "doc.on.clipboard")
+                            .font(.system(size: 32))
+                            .foregroundStyle(.secondary)
+                        Text("Copy or drop something and it will appear here")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                )
+            } else {
+                controls
+                    // The panel becomes key only after it is shown.
+                    .onAppear { DispatchQueue.main.async { focus = .search } }
             }
             if store.items.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "doc.on.clipboard")
-                        .font(.system(size: 32))
-                        .foregroundStyle(.secondary)
-                    Text("Copy or drop something and it will appear here")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 170)
+                EmptyView()
             } else if items.isEmpty {
-                Text("No matches")
+                // As tall as one row of cards, so the tray keeps the size it has with one card.
+                Text(selection.filter == .favorites && selection.query.isEmpty ? "No favorites" : "No matches")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 80)
+                    .frame(height: gridHeight(count: 1))
             } else {
                 GeometryReader { geo in
                 ScrollViewReader { proxy in
                     ScrollView(.vertical) {
                         LazyVGrid(
-                            columns: Array(repeating: GridItem(.fixed(Self.cardWidth), spacing: Self.spacing), count: Self.columns),
+                            columns: Array(repeating: GridItem(.fixed(selection.tileSize.cardWidth), spacing: Self.spacing), count: Self.columns),
                             spacing: Self.spacing
                         ) {
                             // Grouped or not, the cards fill the same grid; grouping by app only orders them.
@@ -283,7 +343,7 @@ struct TrayView: View {
                     }
                     .onChange(of: selection.query) { _ in scrollToTop() }
                     .onChange(of: selection.grouping) { _ in scrollToTop() }
-                    .onChange(of: selection.kindFilter) { _ in scrollToTop() }
+                    .onChange(of: selection.filter) { _ in scrollToTop() }
                 }
                 }
                 .frame(height: gridHeight(count: items.count))
@@ -318,9 +378,13 @@ struct TrayView: View {
                     if !selection.marked.isEmpty {
                         Button("Clear Selection") { selection.clearMarks() }
                     }
-                    // Clears only the cards the search and type filter show.
-                    Button(items.count == store.items.count ? "Clear" : "Clear \(items.count) Shown") { remove(items) }
-                        .disabled(items.isEmpty)
+                    // Clears only the cards the search and tab show, and never favorites.
+                    let clearable = items.filter { !$0.isFavorite }
+                    if selection.filter != .favorites {
+                        Button(items.count == store.items.count ? "Clear" : "Clear \(clearable.count) Shown") { remove(clearable) }
+                            .disabled(clearable.isEmpty)
+                            .help("Removes the shown cards except favorites")
+                    }
                 }
                 Button("Quit") { NSApp.terminate(nil) }
             }
@@ -335,6 +399,19 @@ struct TrayView: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(Color.accentColor, lineWidth: selection.dropTargeted ? 3 : 0)
         )
+    }
+
+    /// Search field and filters above the cards.
+    private var controls: some View {
+        VStack(spacing: 8) {
+            searchField
+            HStack {
+                kindPicker
+                Spacer()
+                groupPicker
+            }
+        }
+        .padding([.horizontal, .top], Self.padding)
     }
 
     private var settingsMenu: some View {
@@ -352,6 +429,9 @@ struct TrayView: View {
                 footer.capacityProblem = nil
                 selection.isEditingCapacity = true
                 DispatchQueue.main.async { focus = .capacity }
+            }
+            Picker("Tile Size", selection: $selection.tileSize) {
+                ForEach(TileSize.allCases, id: \.self) { Text($0.label).tag($0) }
             }
             Divider()
             Button(shortcut.isRegistered
@@ -418,10 +498,13 @@ struct TrayView: View {
     }
 
     private var kindPicker: some View {
-        Picker("Type", selection: $selection.kindFilter) {
-            Text("All").tag(ClipItem.Kind?.none)
-            ForEach(selection.filterKinds, id: \.self) { kind in
-                Text(kind.name).tag(ClipItem.Kind?.some(kind))
+        Picker("Type", selection: $selection.filter) {
+            ForEach(selection.filters, id: \.self) { filter in
+                if filter == .favorites {
+                    Label(filter.label, systemImage: "star.fill").tag(filter)
+                } else {
+                    Text(filter.label).tag(filter)
+                }
             }
         }
         .labelsHidden()
@@ -429,7 +512,7 @@ struct TrayView: View {
         .controlSize(.small)
         .font(.caption)
         .fixedSize()
-        .help("Show one type (⌘1–⌘\(selection.filterKinds.count + 1)); most used types come first")
+        .help("Show one type or the favorites (⌘1–⌘\(selection.filters.count)); most used types come first")
     }
 
     private var groupPicker: some View {
@@ -445,16 +528,22 @@ struct TrayView: View {
     private func card(_ item: ClipItem, index: Int) -> some View {
         ClipCard(
             item: item,
+            size: selection.tileSize,
             selected: index == selection.index,
             markNumber: selection.marked.firstIndex(of: item.id).map { $0 + 1 },
-            onDelete: { delete(item) }
+            onDelete: { delete(item) },
+            onCopy: { copy(item) },
+            onFavorite: { store.setFavorite(selection.group(for: item, in: store.items), !item.isFavorite) }
         )
             .id(item.id)
             .background(CardAnchor(itemID: item.id))
             .onTapGesture { tapped(item) }
             .contextMenu {
                 Button("Paste") { onPaste(item) }
-                Button("Copy") { store.copy(selection.group(for: item, in: store.items)) }
+                Button("Copy to Clipboard") { copy(item) }
+                Button(item.isFavorite ? "Remove from Favorites" : "Add to Favorites") {
+                    store.setFavorite(selection.group(for: item, in: store.items), !item.isFavorite)
+                }
                 Divider()
                 Button("Delete") { delete(item) }
             }
@@ -497,6 +586,13 @@ struct TrayView: View {
         }
     }
 
+    /// Puts the card, or the marked group it belongs to, on the clipboard without pasting; the tray stays open.
+    private func copy(_ item: ClipItem) {
+        store.copy(selection.group(for: item, in: store.items))
+        selection.index = 0
+        scrollToTop()
+    }
+
     private func delete(_ item: ClipItem) {
         selection.marked.removeAll { $0 == item.id }
         store.remove(item)
@@ -518,13 +614,16 @@ struct TrayView: View {
 
     private var width: CGFloat {
         let columns = CGFloat(Self.columns)
-        return columns * Self.cardWidth + (columns - 1) * Self.spacing + 2 * Self.padding
+        return columns * selection.tileSize.cardWidth + (columns - 1) * Self.spacing + 2 * Self.padding
     }
 
     /// Grows with the shown cards up to `visibleRows` rows, then scrolls. The same grouped or not.
+    /// Shorter if the tray would not fit on the screen.
     private func gridHeight(count: Int) -> CGFloat {
         let rows = CGFloat(min((count + Self.columns - 1) / Self.columns, Self.visibleRows))
-        return rows * Self.cardHeight + (rows - 1) * Self.spacing + 2 * Self.padding
+        let height = rows * selection.tileSize.cardHeight + (rows - 1) * Self.spacing + 2 * Self.padding
+        guard let screen = NSScreen.main else { return height }
+        return min(height, screen.visibleFrame.height - Self.chromeHeight)
     }
 
     private func setLaunchAtLogin(_ enabled: Bool) {
@@ -541,10 +640,13 @@ struct TrayView: View {
 
 private struct ClipCard: View {
     @ObservedObject var item: ClipItem
+    let size: TileSize
     let selected: Bool
     /// Position in the marking order, if marked.
     let markNumber: Int?
     let onDelete: () -> Void
+    let onCopy: () -> Void
+    let onFavorite: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -560,7 +662,7 @@ private struct ClipCard: View {
             // Keeps the title clear of the delete button.
             .padding(.trailing, 12)
             preview
-                .frame(width: TrayView.cardWidth - 16, height: 96)
+                .frame(width: size.cardWidth - 16, height: size.previewHeight)
                 .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
                 .clipShape(RoundedRectangle(cornerRadius: 6))
             HStack(spacing: 4) {
@@ -569,6 +671,20 @@ private struct ClipCard: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 0)
+                Button(action: onCopy) {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Copy to Clipboard (⌘C)")
+                Button(action: onFavorite) {
+                    Image(systemName: item.isFavorite ? "star.fill" : "star")
+                        .font(.system(size: 11))
+                        .foregroundStyle(item.isFavorite ? Color.yellow : Color.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(item.isFavorite ? "Remove from Favorites" : "Add to Favorites")
                 if let markNumber {
                     Text("\(markNumber)")
                         .font(.system(size: 10, weight: .bold))
@@ -579,7 +695,7 @@ private struct ClipCard: View {
             }
         }
         .padding(8)
-        .frame(width: TrayView.cardWidth, height: TrayView.cardHeight, alignment: .top)
+        .frame(width: size.cardWidth, height: size.cardHeight, alignment: .top)
         .background(
             RoundedRectangle(cornerRadius: 10)
                 .fill(markNumber != nil ? Color.accentColor.opacity(0.25) : Color.primary.opacity(selected ? 0.12 : 0.05))
@@ -609,8 +725,8 @@ private struct ClipCard: View {
                 .aspectRatio(contentMode: .fit)
                 .padding(4)
         } else if let text = item.text {
-            Text(String(text.prefix(300)))
-                .font(.system(size: 13))
+            Text(String(text.prefix(600)))
+                .font(.system(size: size.textSize))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(6)
         } else {

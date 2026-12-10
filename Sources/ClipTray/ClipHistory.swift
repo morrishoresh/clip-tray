@@ -7,6 +7,8 @@ final class ClipHistory {
     struct Entry: Codable {
         let id: UUID
         let date: Date
+        /// Optional so indexes saved before favorites existed still load.
+        let favorite: Bool?
     }
 
     struct Representation: Codable {
@@ -56,7 +58,9 @@ final class ClipHistory {
         let items = entries.compactMap { entry -> ClipItem? in
             guard let data = try? Data(contentsOf: itemURL(entry.id)),
                   let stored = try? decoder.decode(StoredItem.self, from: data) else { return nil }
-            return ClipItem(restoring: stored, id: entry.id, date: entry.date)
+            let item = ClipItem(restoring: stored, id: entry.id, date: entry.date)
+            item?.isFavorite = entry.favorite ?? false
+            return item
         }
         savedIDs = Set(items.map(\.id))
         let keep = Set(savedIDs.flatMap { [itemURL($0).lastPathComponent, textURL($0).lastPathComponent] }
@@ -69,7 +73,7 @@ final class ClipHistory {
     }
 
     func save(_ items: [ClipItem]) {
-        let entries = items.map { Entry(id: $0.id, date: $0.date) }
+        let entries = items.map { Entry(id: $0.id, date: $0.date, favorite: $0.isFavorite ? true : nil) }
         let added = items.filter { !savedIDs.contains($0.id) }.map { ($0.id, $0.stored) }
         let ids = Set(items.map(\.id))
         let removed = savedIDs.subtracting(ids)

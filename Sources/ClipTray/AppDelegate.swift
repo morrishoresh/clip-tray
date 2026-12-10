@@ -110,8 +110,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
         let last = max(items.count - 1, 0)
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if modifiers == .command, let digit = event.charactersIgnoringModifiers.flatMap(Int.init),
-           (1...selection.filterKinds.count + 1).contains(digit) {
-            selection.kindFilter = digit == 1 ? nil : selection.filterKinds[digit - 2]
+           selection.filters.indices.contains(digit - 1) {
+            selection.filter = selection.filters[digit - 1]
+            return true
+        }
+        // ⌘C copies the selected card, unless text is selected in the search field.
+        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "c",
+           ((event.window?.firstResponder as? NSTextView)?.selectedRange().length ?? 0) == 0,
+           items.indices.contains(selection.index) {
+            store.copy(selection.group(for: items[selection.index], in: store.items))
+            selection.moveByKeyboard(to: 0)
             return true
         }
         if modifiers == .command, let action = Self.editActions[event.charactersIgnoringModifiers?.lowercased() ?? ""] {

@@ -31,6 +31,8 @@ final class ClipItem: ObservableObject, Identifiable {
     let fingerprint: Int
     private(set) var date: Date
     @Published private(set) var thumbnail: NSImage?
+    /// Shown in the Favorites tab; never dropped to keep the history size or by Clear. Set through ClipboardStore.
+    @Published var isFavorite = false
 
     /// Password managers mark secrets with these (nspasteboard.org); they are never recorded.
     private static let ignoredTypes: Set<String> = [
