@@ -299,7 +299,7 @@ struct TrayView: View {
         let items = selection.visible(store.items)
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                MoveHandle()
+                // On the left, like a window's close button.
                 Button(action: onClose) {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 12))
@@ -308,6 +308,7 @@ struct TrayView: View {
                 .buttonStyle(.plain)
                 .help("Close (Esc)")
                 .padding(.horizontal, 8)
+                MoveHandle()
             }
             .frame(height: 18)
             .overlay(Capsule().fill(Color.secondary.opacity(0.4)).frame(width: 36, height: 5).allowsHitTesting(false))
