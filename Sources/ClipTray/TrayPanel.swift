@@ -51,7 +51,7 @@ final class TrayPanel: NSPanel {
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         contentView = DropHostingView(rootView: AnyView(content))
 
-        // The tray grows as items are added; keep the top edge pinned below the menu bar.
+        // The tray grows as items are added; keep the top edge where it is, below the menu bar or where it was dragged.
         resizeObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: self, queue: .main) { [weak self] _ in
             self?.reposition()
         }
@@ -164,8 +164,35 @@ final class TrayPanel: NSPanel {
         orderFrontRegardless()
     }
 
-    /// Centers the panel under the status item, kept on screen.
+    /// Top-left corner the tray was dragged to, in screen coordinates, kept across launches; nil puts it under the status item.
+    private var movedTopLeft: NSPoint? {
+        get { UserDefaults.standard.string(forKey: "trayTopLeft").map(NSPointFromString) }
+        set { UserDefaults.standard.set(newValue.map(NSStringFromPoint), forKey: "trayTopLeft") }
+    }
+
+    /// Called when MoveHandle finishes dragging the tray.
+    func endMove() {
+        movedTopLeft = NSPoint(x: frame.minX, y: frame.maxY)
+        reposition()
+    }
+
+    func resetPosition() {
+        movedTopLeft = nil
+        reposition()
+    }
+
+    /// Puts the panel where it was dragged, or centers it under the status item; kept on screen either way.
     func reposition() {
+        // A dragged position on a screen that is no longer attached falls back to the status item.
+        if let topLeft = movedTopLeft,
+           let screen = NSScreen.screens.first(where: { $0.frame.insetBy(dx: -1, dy: -1).contains(topLeft) }) {
+            let visible = screen.visibleFrame
+            let origin = NSPoint(x: min(max(topLeft.x, visible.minX), visible.maxX - frame.width),
+                                 y: max(min(topLeft.y, visible.maxY) - frame.height, visible.minY))
+            if frame.origin != origin { setFrameOrigin(origin) }
+            invalidateShadow()
+            return
+        }
         guard let button = anchor, let buttonWindow = button.window else { return }
         let buttonFrame = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
         let visible = (buttonWindow.screen ?? NSScreen.main)?.visibleFrame ?? .zero

@@ -64,7 +64,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
         }
         selection.reset()
         let panel = TrayPanel(
-            rootView: TrayView(store: store, selection: selection, usage: usage, shortcut: shortcut, onPaste: { [weak self] in self?.paste($0) }),
+            rootView: TrayView(store: store, selection: selection, usage: usage, shortcut: shortcut,
+                             onPaste: { [weak self] in self?.paste($0) },
+                             onResetPosition: { [weak self] in self?.panel?.resetPosition() },
+                             onClose: { [weak self] in self?.closeTray() }),
             anchor: sender
         )
         panel.onCardDrag = { [weak self] card, event in self?.drag(from: card, event: event) ?? false }

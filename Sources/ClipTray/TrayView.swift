@@ -264,6 +264,9 @@ struct TrayView: View {
     @ObservedObject var usage: UsageStats
     @ObservedObject var shortcut: TrayShortcut
     let onPaste: (ClipItem) -> Void
+    /// Puts the tray back under the status item after it was dragged elsewhere.
+    let onResetPosition: () -> Void
+    let onClose: () -> Void
 
     @StateObject private var footer = FooterState()
     @StateObject private var scroller = TrayScroller()
@@ -282,6 +285,19 @@ struct TrayView: View {
     var body: some View {
         let items = selection.visible(store.items)
         VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                MoveHandle()
+                Button(action: onClose) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Close (Esc)")
+                .padding(.horizontal, 8)
+            }
+            .frame(height: 18)
+            .overlay(Capsule().fill(Color.secondary.opacity(0.4)).frame(width: 36, height: 5).allowsHitTesting(false))
             if store.items.isEmpty {
                 // As tall as the tray with one card: the controls are laid out but hidden.
                 VStack(spacing: 0) {
@@ -411,7 +427,7 @@ struct TrayView: View {
                 groupPicker
             }
         }
-        .padding([.horizontal, .top], Self.padding)
+        .padding(.horizontal, Self.padding)
     }
 
     private var settingsMenu: some View {
@@ -442,6 +458,8 @@ struct TrayView: View {
             }
             Button("Reset Shortcut to \(TrayShortcut.Combo.standard.display)") { shortcut.resetToStandard() }
                 .disabled(shortcut.combo == .standard && shortcut.isRegistered)
+            Divider()
+            Button("Reset Tray Position", action: onResetPosition)
             Divider()
             Button("Reset Learning") {
                 usage.reset()
@@ -826,6 +844,34 @@ private struct PointerTracker: NSViewRepresentable {
         override func mouseMoved(with event: NSEvent) { moved?(convert(event.locationInWindow, from: nil)) }
         override func mouseExited(with event: NSEvent) { moved?(nil) }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
+/// Strip along the top of the tray that moves it when dragged. Tracks the drag itself rather than with performDrag,
+/// so it knows when the drag ends.
+private struct MoveHandle: NSViewRepresentable {
+    func makeNSView(context: Context) -> HandleView {
+        let view = HandleView()
+        view.toolTip = "Drag to move the tray"
+        return view
+    }
+
+    func updateNSView(_ view: HandleView, context: Context) {}
+
+    final class HandleView: NSView {
+        override func mouseDown(with event: NSEvent) {
+            guard let panel = window as? TrayPanel else { return }
+            let start = NSEvent.mouseLocation, origin = panel.frame.origin
+            var moved = false
+            while let next = panel.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type == .leftMouseDragged {
+                let now = NSEvent.mouseLocation
+                panel.setFrameOrigin(NSPoint(x: origin.x + now.x - start.x, y: origin.y + now.y - start.y))
+                moved = true
+            }
+            if moved { panel.endMove() }
+        }
+
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
     }
 }
 
