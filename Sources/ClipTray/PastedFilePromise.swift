@@ -37,7 +37,7 @@ final class PastedFilePromise: NSFilePromiseProvider, NSFilePromiseProviderDeleg
             resourceFork = nil
             fileExtension = ext
             promisedType = utType.identifier
-        case .text:
+        case .text, .url:
             // A link keeps its own drop behavior (a .webloc in Finder).
             guard !types.contains(.URL) else { return nil }
             guard let clipping = TextClipping(rtf: data(.rtf), plainText: item.text) else { return nil }

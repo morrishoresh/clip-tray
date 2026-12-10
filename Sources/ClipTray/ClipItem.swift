@@ -4,7 +4,19 @@ import UniformTypeIdentifiers
 
 /// One clipboard entry: every representation of every pasteboard item, plus a preview.
 final class ClipItem: ObservableObject, Identifiable {
-    enum Kind { case text, image, files, other }
+    enum Kind {
+        case text, url, image, files, other
+
+        var name: String {
+            switch self {
+            case .text: return "Text"
+            case .url: return "Links"
+            case .image: return "Images"
+            case .files: return "Files"
+            case .other: return "Other"
+            }
+        }
+    }
 
     let id: UUID
     let kind: Kind
@@ -32,6 +44,16 @@ final class ClipItem: ObservableObject, Identifiable {
     convenience init?(pasteboard: NSPasteboard, source: NSRunningApplication?) {
         self.init(pasteboard: pasteboard, id: UUID(), date: Date(),
                   sourceName: source?.localizedName, sourceBundleURL: source?.bundleURL, sourceIcon: source?.icon)
+    }
+
+    /// Source credited to areas captured with AreaCapture. The Screenshot app's bundle supplies the icon,
+    /// also for items restored by ClipHistory.
+    static let screenCaptureName = "Screen Capture"
+    private static let screenshotAppURL = URL(fileURLWithPath: "/System/Applications/Utilities/Screenshot.app")
+
+    convenience init?(screenCapture pasteboard: NSPasteboard) {
+        self.init(pasteboard: pasteboard, id: UUID(), date: Date(), sourceName: Self.screenCaptureName,
+                  sourceBundleURL: Self.screenshotAppURL, sourceIcon: NSWorkspace.shared.icon(forFile: Self.screenshotAppURL.path))
     }
 
     /// Item saved by ClipHistory. Its data goes through a private pasteboard, so the preview and kind are worked out
@@ -89,6 +111,9 @@ final class ClipItem: ObservableObject, Identifiable {
             kind = .image
             imagePixelSize = image.representations.first.map { NSSize(width: $0.pixelsWide, height: $0.pixelsHigh) }
             thumbnail = Self.downscaled(image)
+        } else if let url = Self.webURL(in: pasteboard, text: text) {
+            kind = .url
+            self.url = url
         } else if text != nil {
             kind = .text
         } else {
@@ -100,6 +125,7 @@ final class ClipItem: ObservableObject, Identifiable {
     var title: String {
         switch kind {
         case .text: return "Text"
+        case .url: return url?.host ?? "Link"
         case .image: return "Image"
         case .files: return fileURLs.count == 1 ? fileURLs[0].lastPathComponent : "\(fileURLs.count) items"
         case .other: return "Item"
@@ -110,6 +136,7 @@ final class ClipItem: ObservableObject, Identifiable {
         let age = RelativeDateTimeFormatter().localizedString(for: date, relativeTo: Date())
         switch kind {
         case .text: return "\(text?.count ?? 0) characters · \(age)"
+        case .url: return age
         case .image:
             if let size = imagePixelSize, size.width > 0 { return "\(Int(size.width))×\(Int(size.height)) · \(age)" }
             return age
@@ -122,6 +149,42 @@ final class ClipItem: ObservableObject, Identifiable {
     }
 
     private(set) var imagePixelSize: NSSize?
+    /// Set for `.url` items.
+    private(set) var url: URL?
+
+    private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
+    /// The link when the text is nothing but one URL (with or without a scheme, e.g. "example.com"),
+    /// or, without text, the pasteboard's URL. File URLs and email addresses don't count.
+    private static func webURL(in pasteboard: NSPasteboard, text: String?) -> URL? {
+        guard let text else {
+            return pasteboard.string(forType: .URL).flatMap(URL.init(string:)).flatMap { $0.isFileURL ? nil : $0 }
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let range = NSRange(trimmed.startIndex..., in: trimmed)
+        guard !trimmed.isEmpty, !trimmed.contains(where: \.isWhitespace),
+              let match = linkDetector?.firstMatch(in: trimmed, range: range), match.range == range,
+              let url = match.url, !url.isFileURL, url.scheme != "mailto" else { return nil }
+        return url
+    }
+
+    /// Key UsageStats counts types by.
+    var kindName: String { kind.name }
+
+    /// Identifies the source app when grouping by app and in UsageStats.
+    var sourceKey: String { sourceBundleURL?.path ?? sourceName ?? "" }
+
+    /// Text inside the item's documents or image, folded by ContentText.fold; set by ClipboardStore once extracted.
+    var contentText: String?
+
+    /// Whether the title, text, file names, source app or `contentText` contain `word`, ignoring case and diacritics.
+    func matches(_ word: String) -> Bool {
+        let fields = [title, text, sourceName].compactMap { $0 } + fileURLs.map(\.lastPathComponent)
+        if fields.contains(where: { $0.range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) != nil }) {
+            return true
+        }
+        return contentText?.contains(ContentText.fold(word)) == true
+    }
 
     func touch() { date = Date() }
 

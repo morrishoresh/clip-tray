@@ -5,14 +5,28 @@ final class ClipboardStore: ObservableObject {
     @Published private(set) var items: [ClipItem] = []
 
     private let pasteboard = NSPasteboard.general
-    private let capacity = 50
+    /// Most items kept; older ones are dropped. Kept across launches.
+    @Published var capacity = UserDefaults.standard.object(forKey: "capacity") as? Int ?? 50 {
+        didSet {
+            UserDefaults.standard.set(capacity, forKey: "capacity")
+            guard items.count > capacity else { return }
+            items.removeLast(items.count - capacity)
+            history.save(items)
+        }
+    }
+    static let capacityChoices = [25, 50, 100, 200, 500]
     private var lastChangeCount: Int
     private var timer: Timer?
     private let history = ClipHistory()
+    private let usage: UsageStats
+    /// Extracts the text inside documents and images for search, one item at a time.
+    private let indexQueue = DispatchQueue(label: "ContentText", qos: .utility)
 
-    init() {
+    init(usage: UsageStats) {
+        self.usage = usage
         items = history.load()
         lastChangeCount = pasteboard.changeCount
+        items.forEach(indexContent)
         // The pasteboard has no change notification; polling changeCount is the standard approach.
         let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in self?.poll() }
         RunLoop.main.add(timer, forMode: .common)
@@ -31,8 +45,22 @@ final class ClipboardStore: ObservableObject {
     /// Returns false when there is nothing recordable.
     @discardableResult
     func add(from pasteboard: NSPasteboard, movingExisting: Bool = true) -> Bool {
-        let source = NSWorkspace.shared.frontmostApplication
-        guard let item = ClipItem(pasteboard: pasteboard, source: source) else { return false }
+        add(ClipItem(pasteboard: pasteboard, source: NSWorkspace.shared.frontmostApplication), movingExisting: movingExisting)
+    }
+
+    /// Puts a screen-area capture on the clipboard and records it, credited to Screen Capture.
+    func addScreenCapture(_ png: Data) {
+        pasteboard.clearContents()
+        pasteboard.setData(png, forType: .png)
+        lastChangeCount = pasteboard.changeCount
+        add(ClipItem(screenCapture: pasteboard))
+    }
+
+    @discardableResult
+    private func add(_ item: ClipItem?, movingExisting: Bool = true) -> Bool {
+        guard let item else { return false }
+        // The launch-time check finds a copy made before launch, usually counted already.
+        if movingExisting { usage.record([item]) }
 
         // Recording something already in the history moves it to the front.
         if let existing = items.first(where: { $0.fingerprint == item.fingerprint }) {
@@ -41,8 +69,27 @@ final class ClipboardStore: ObservableObject {
             items.insert(item, at: 0)
             if items.count > capacity { items.removeLast(items.count - capacity) }
             history.save(items)
+            indexContent(item)
         }
         return true
+    }
+
+    /// Sets the item's `contentText` from ClipHistory's copy, or extracts it and saves it there,
+    /// then refreshes the tray so a search in progress takes it in.
+    private func indexContent(_ item: ClipItem) {
+        guard ContentText.isIndexable(item) else { return }
+        let history = history
+        indexQueue.async { [weak self] in
+            let text = history.loadText(item.id) ?? {
+                let text = ContentText.extract(from: item)
+                history.saveText(text, id: item.id)
+                return text
+            }()
+            DispatchQueue.main.async {
+                item.contentText = text
+                self?.objectWillChange.send()
+            }
+        }
     }
 
     /// Puts `item` on the pasteboard and moves it to the front.
@@ -53,6 +100,7 @@ final class ClipboardStore: ObservableObject {
     /// Puts all of `items` on the pasteboard, in order, and moves them to the front in that order.
     func copy(_ items: [ClipItem]) {
         guard !items.isEmpty else { return }
+        usage.record(items)
         pasteboard.clearContents()
         pasteboard.writeObjects(items.flatMap { $0.pasteboardItems() })
         lastChangeCount = pasteboard.changeCount
@@ -60,12 +108,12 @@ final class ClipboardStore: ObservableObject {
     }
 
     func remove(_ item: ClipItem) {
-        items.removeAll { $0.id == item.id }
-        history.save(items)
+        remove([item])
     }
 
-    func clear() {
-        items.removeAll()
+    func remove(_ removed: [ClipItem]) {
+        let ids = Set(removed.map(\.id))
+        items.removeAll { ids.contains($0.id) }
         history.save(items)
     }
 

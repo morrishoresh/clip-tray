@@ -1,8 +1,8 @@
 import Foundation
 
 /// Saves the clipboard history in Application Support so it survives restarts. Each item's data goes in its own
-/// file, written once; the order and dates go in index.plist, rewritten on every change. Disk writes run on a
-/// serial background queue.
+/// file, written once; the order and dates go in index.plist, rewritten on every change. The text ContentText
+/// found in an item goes in a .txt file, so it isn't extracted again. Disk writes run on a serial background queue.
 final class ClipHistory {
     struct Entry: Codable {
         let id: UUID
@@ -35,6 +35,17 @@ final class ClipHistory {
 
     private func itemURL(_ id: UUID) -> URL { directory.appendingPathComponent("\(id.uuidString).plist") }
 
+    private func textURL(_ id: UUID) -> URL { directory.appendingPathComponent("\(id.uuidString).txt") }
+
+    /// Text saved by `saveText`; nil if the item has not been indexed. Safe to call from any thread.
+    func loadText(_ id: UUID) -> String? {
+        try? String(contentsOf: textURL(id), encoding: .utf8)
+    }
+
+    func saveText(_ text: String, id: UUID) {
+        queue.async { [self] in try? text.write(to: textURL(id), atomically: true, encoding: .utf8) }
+    }
+
     /// Items in the saved order. Item files missing from the index are deleted.
     func load() -> [ClipItem] {
         let decoder = PropertyListDecoder()
@@ -45,7 +56,8 @@ final class ClipHistory {
             return ClipItem(restoring: stored, id: entry.id, date: entry.date)
         }
         savedIDs = Set(items.map(\.id))
-        let keep = Set(savedIDs.map { itemURL($0).lastPathComponent } + [indexURL.lastPathComponent])
+        let keep = Set(savedIDs.flatMap { [itemURL($0).lastPathComponent, textURL($0).lastPathComponent] }
+            + [indexURL.lastPathComponent])
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         for file in files where !keep.contains(file.lastPathComponent) {
             try? FileManager.default.removeItem(at: file)
@@ -69,6 +81,7 @@ final class ClipHistory {
             try? encoder.encode(entries).write(to: indexURL, options: .atomic)
             for id in removed {
                 try? FileManager.default.removeItem(at: itemURL(id))
+                try? FileManager.default.removeItem(at: textURL(id))
             }
         }
     }

@@ -8,9 +8,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
     private var statusItem: NSStatusItem!
     private var panel: TrayPanel?
     private var keyMonitor: Any?
-    private let store = ClipboardStore()
-    private let selection = TraySelection()
+    private let usage = UsageStats()
+    private let store: ClipboardStore
+    private let selection: TraySelection
     private let areaCapture = AreaCapture()
+    /// Items of the current drag out of the tray, counted in UsageStats if dropped.
+    private var draggedItems: [ClipItem] = []
+
+    override init() {
+        store = ClipboardStore(usage: usage)
+        selection = TraySelection(usage: usage)
+        super.init()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -22,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
         enableLaunchAtLoginOnFirstRun()
         // The area-capture shortcut needs Accessibility to see keys in other apps; ask up front.
         _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+        areaCapture.onCapture = { [weak self] png in self?.store.addScreenCapture(png) }
         areaCapture.start()
     }
 
@@ -43,7 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
         }
         selection.reset()
         let panel = TrayPanel(
-            rootView: TrayView(store: store, selection: selection, onPaste: { [weak self] in self?.paste($0) }),
+            rootView: TrayView(store: store, selection: selection, usage: usage, onPaste: { [weak self] in self?.paste($0) }),
             anchor: sender
         )
         panel.onCardDrag = { [weak self] card, event in self?.drag(from: card, event: event) ?? false }
@@ -75,22 +85,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
         keyMonitor = nil
     }
 
-    /// Arrow keys move the selection, Return pastes, Escape closes.
+    /// Arrow keys move the selection, Return pastes, Escape clears the search, then closes. Other keys go to the
+    /// search field, as do ←/→ with a modifier.
     private func handleKey(_ event: NSEvent) -> Bool {
-        let last = max(store.items.count - 1, 0)
-        let columns = TrayView.columns
+        let groups = selection.groups(store.items)
+        let items = groups.flatMap(\.items)
+        let last = max(items.count - 1, 0)
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if modifiers == .command, let digit = event.charactersIgnoringModifiers.flatMap(Int.init),
+           (1...selection.filterKinds.count + 1).contains(digit) {
+            selection.kindFilter = digit == 1 ? nil : selection.filterKinds[digit - 2]
+            return true
+        }
+        if modifiers == .command, let action = Self.editActions[event.charactersIgnoringModifiers?.lowercased() ?? ""] {
+            // The app has no Edit menu, so the search field gets no edit shortcuts otherwise.
+            return NSApp.sendAction(action, to: nil, from: nil)
+        }
         switch event.keyCode {
+        case 123 where !modifiers.isEmpty, 124 where !modifiers.isEmpty: return false
         case 123: selection.moveByKeyboard(to: max(selection.index - 1, 0))
         case 124: selection.moveByKeyboard(to: min(selection.index + 1, last))
-        case 126: if selection.index >= columns { selection.moveByKeyboard(to: selection.index - columns) }
-        case 125: if selection.index + columns <= last { selection.moveByKeyboard(to: selection.index + columns) }
+        case 126, 125:
+            if let index = selection.verticalNeighbor(of: selection.index, step: event.keyCode == 126 ? -1 : 1, in: groups) {
+                selection.moveByKeyboard(to: index)
+            }
         case 36, 76:
-            if store.items.indices.contains(selection.index) { paste(store.items[selection.index]) }
-        case 53: closeTray()
+            if items.indices.contains(selection.index) { paste(items[selection.index]) }
+        case 53:
+            if selection.query.isEmpty { closeTray() } else { selection.query = "" }
         default: return false
         }
         return true
     }
+
+    private static let editActions: [String: Selector] = [
+        "a": #selector(NSText.selectAll(_:)),
+        "c": #selector(NSText.copy(_:)),
+        "v": #selector(NSText.paste(_:)),
+        "x": #selector(NSText.cut(_:)),
+        "z": Selector(("undo:")),
+    ]
 
     // MARK: - Drag
 
@@ -116,6 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
             }
         }
         guard !draggingItems.isEmpty else { return false }
+        draggedItems = items
         let session = card.beginDraggingSession(with: draggingItems, event: event, source: self)
         session.draggingFormation = draggingItems.count > 1 ? .pile : .none
         session.animatesToStartingPositionsOnCancelOrFail = true
@@ -124,6 +159,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         context == .outsideApplication ? .copy : []
+    }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        if !operation.isEmpty { usage.record(draggedItems) }
+        draggedItems = []
     }
 
     // MARK: - Paste

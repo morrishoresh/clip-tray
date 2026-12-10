@@ -1,7 +1,7 @@
 import AppKit
 
 /// Screen-area capture shortcut: tap ⌘ twice and keep it held on the second press, then drag to mark an area.
-/// Releasing the mouse copies the area to the clipboard, where ClipboardStore records it.
+/// Releasing the mouse captures the area as PNG and hands it to `onCapture`, which puts it on the clipboard.
 /// Releasing ⌘ or pressing any key before that cancels.
 ///
 /// After ⌘⌘ nothing is shown: invisible overlays only catch the mouse, so the press and drag
@@ -12,6 +12,9 @@ final class AreaCapture {
     /// Longest ⌘ press that counts as a tap, and longest pause between the tap and the second press.
     private static let tapInterval: TimeInterval = 0.35
     private static let otherModifiers: NSEvent.ModifierFlags = [.shift, .option, .control, .function]
+
+    /// Called on the main thread with the PNG data of a captured area.
+    var onCapture: ((Data) -> Void)?
 
     private var monitors: [Any] = []
     private var commandIsDown = false
@@ -145,7 +148,7 @@ final class AreaCapture {
         cancel()
         guard let rect, rect.width >= 4, rect.height >= 4 else { return }
         // Lets the window server remove the overlays before the capture.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { Self.copyToClipboard(rect) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.capture(rect) }
     }
 
     private func updateSelection() {
@@ -158,14 +161,22 @@ final class AreaCapture {
     }
 
     /// `screencapture -R` takes top-left-origin coordinates relative to the primary screen.
-    private static func copyToClipboard(_ rect: NSRect) {
+    /// Captures to a file rather than with -c, so the clipboard change is not credited to the frontmost app.
+    private func capture(_ rect: NSRect) {
         guard let primary = NSScreen.screens.first else { return }
         let top = primary.frame.maxY - rect.maxY
         let region = [rect.minX, top, rect.width, rect.height].map { String(Int($0.rounded())) }.joined(separator: ",")
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("ClipTray-\(UUID().uuidString).png")
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         // Without -x, screencapture plays the system screenshot sound (if UI sound effects are on).
-        process.arguments = ["-c", "-R", region]
+        process.arguments = ["-t", "png", "-R", region, file.path]
+        process.terminationHandler = { [weak self] _ in
+            let data = try? Data(contentsOf: file)
+            try? FileManager.default.removeItem(at: file)
+            guard let data else { return }
+            DispatchQueue.main.async { self?.onCapture?(data) }
+        }
         try? process.run()
     }
 }
