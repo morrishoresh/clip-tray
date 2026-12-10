@@ -7,7 +7,7 @@ import SwiftUI
 
 /// Selected card: follows the pointer, or the arrow keys via AppDelegate's key monitor.
 final class TraySelection: ObservableObject {
-    /// Orders the groups.
+    /// Orders the apps when grouping by app, and the type filter buttons.
     let usage: UsageStats
 
     init(usage: UsageStats) {
@@ -94,51 +94,36 @@ final class TraySelection: ObservableObject {
         }
     }
 
-    /// Cards shown, in display order: matching `query`, then sorted into groups. `index` counts in this order.
+    /// Cards shown, in display order: items of `kindFilter` matching `query`, newest first or by app (`grouping`).
+    /// `index` counts in this order.
     func visible(_ items: [ClipItem]) -> [ClipItem] {
-        groups(items).flatMap(\.items)
-    }
-
-    /// Items of `kindFilter` matching `query`, split by `grouping`. Groups are ordered by how often their app
-    /// was used, then by their newest item; items stay newest first.
-    func groups(_ items: [ClipItem]) -> [TrayGroup] {
         let words = query.split(whereSeparator: \.isWhitespace)
         let matching = items.filter { item in
             (kindFilter == nil || item.kind == kindFilter) && words.allSatisfy { item.matches(String($0)) }
         }
-        guard grouping != .none else { return [TrayGroup(id: "", title: nil, icon: nil, start: 0, items: matching)] }
-
+        guard grouping == .app else { return matching }
+        // Cards of one app together, the most used app first; equally used apps by their newest card.
+        // Within an app, cards stay newest first.
         var keys: [String] = []
         var members: [String: [ClipItem]] = [:]
         for item in matching {
-            let key = item.sourceKey
-            if members[key] == nil { keys.append(key) }
-            members[key, default: []].append(item)
+            if members[item.sourceKey] == nil { keys.append(item.sourceKey) }
+            members[item.sourceKey, default: []].append(item)
         }
         let counts = usage.apps
-        // Stable: equally used groups keep the newest-item order.
-        keys = keys.enumerated().sorted { a, b in
+        return keys.enumerated().sorted { a, b in
             let (countA, countB) = (counts[a.element] ?? 0, counts[b.element] ?? 0)
             return countA != countB ? countA > countB : a.offset < b.offset
-        }.map(\.element)
-        var start = 0
-        return keys.map { key in
-            let items = members[key]!
-            defer { start += items.count }
-            return TrayGroup(id: key, title: items[0].sourceName ?? "Unknown App", icon: items[0].sourceIcon, start: start, items: items)
-        }
+        }.flatMap { members[$0.element]! }
     }
 
-    /// Index of the card one row above (`step` -1) or below (`step` 1) the card at `index`, in the same column or
-    /// the last card of a shorter row. Rows don't continue across groups. Nil at the top or bottom.
-    func verticalNeighbor(of index: Int, step: Int, in groups: [TrayGroup]) -> Int? {
+    /// Index of the card one row above (`step` -1) or below (`step` 1) the card at `index` among `count` cards,
+    /// in the same column or the last card of a shorter last row. Nil at the top or bottom.
+    func verticalNeighbor(of index: Int, step: Int, count: Int) -> Int? {
         let columns = TrayView.columns
-        let rows = groups.flatMap { group in
-            stride(from: group.start, to: group.end, by: columns).map { $0..<min($0 + columns, group.end) }
-        }
-        guard let row = rows.firstIndex(where: { $0.contains(index) }), rows.indices.contains(row + step) else { return nil }
-        let target = rows[row + step]
-        return min(target.lowerBound + index - rows[row].lowerBound, target.upperBound - 1)
+        let row = index / columns + step
+        guard row >= 0, row < (count + columns - 1) / columns else { return nil }
+        return min(row * columns + index % columns, count - 1)
     }
 
     /// All marked items, in marking order, if `item` is marked; otherwise only `item`. Used for drag, paste and copy.
@@ -194,18 +179,6 @@ enum TrayGrouping: String, CaseIterable {
     }
 }
 
-/// One section of the tray. `title` is nil when cards are not grouped.
-struct TrayGroup: Identifiable {
-    let id: String
-    let title: String?
-    let icon: NSImage?
-    /// Index of the first item among all shown cards.
-    let start: Int
-    let items: [ClipItem]
-
-    var end: Int { start + items.count }
-}
-
 private final class FooterState: ObservableObject {
     @Published var launchAtLogin = SMAppService.mainApp.status == .enabled
 }
@@ -215,8 +188,9 @@ private final class FooterState: ObservableObject {
 struct TrayView: View {
     @ObservedObject var store: ClipboardStore
     @ObservedObject var selection: TraySelection
-    /// Observed so the groups re-sort when the learned usage is reset.
+    /// Observed so the app order re-sorts when the learned usage is reset.
     @ObservedObject var usage: UsageStats
+    @ObservedObject var shortcut: TrayShortcut
     let onPaste: (ClipItem) -> Void
 
     @StateObject private var footer = FooterState()
@@ -229,14 +203,12 @@ struct TrayView: View {
     private static let spacing: CGFloat = 10
     private static let padding: CGFloat = 12
     private static let visibleRows = 3
-    private static let headerHeight: CGFloat = 18
     /// Pointer within this distance of the top or bottom of the grid scrolls it, faster nearer the edge.
     private static let edgeZone: CGFloat = 50
     private static let maxScrollSpeed: CGFloat = 900
 
     var body: some View {
-        let groups = selection.groups(store.items)
-        let items = groups.flatMap(\.items)
+        let items = selection.visible(store.items)
         VStack(spacing: 0) {
             if !store.items.isEmpty {
                 VStack(spacing: 8) {
@@ -276,16 +248,9 @@ struct TrayView: View {
                             columns: Array(repeating: GridItem(.fixed(Self.cardWidth), spacing: Self.spacing), count: Self.columns),
                             spacing: Self.spacing
                         ) {
-                            ForEach(groups) { group in
-                                if let title = group.title {
-                                    Section {
-                                        cards(group)
-                                    } header: {
-                                        header(title, icon: group.icon, count: group.items.count)
-                                    }
-                                } else {
-                                    cards(group)
-                                }
+                            // Grouped or not, the cards fill the same grid; grouping by app only orders them.
+                            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                                card(item, index: index)
                             }
                         }
                         .padding(Self.padding)
@@ -309,7 +274,7 @@ struct TrayView: View {
                     .onChange(of: selection.kindFilter) { _ in scrollToTop() }
                 }
                 }
-                .frame(height: gridHeight(groups))
+                .frame(height: gridHeight(count: items.count))
             }
 
 
@@ -318,7 +283,11 @@ struct TrayView: View {
             HStack {
                 settingsMenu
                 Spacer()
-                if !store.items.isEmpty {
+                if shortcut.isRecording {
+                    Text(shortcut.problem ?? "Press the new shortcut for opening the tray · Esc cancels")
+                        .foregroundColor(shortcut.problem == nil ? .accentColor : .red)
+                    Button("Cancel") { shortcut.cancelRecording() }
+                } else if !store.items.isEmpty {
                     Text(selection.marked.isEmpty ? "⌘-click or ⌘-drag selects · double-click pastes" : "\(selection.marked.count) selected · drag to an app")
                         .foregroundStyle(.tertiary)
                     if !selection.marked.isEmpty {
@@ -350,6 +319,14 @@ struct TrayView: View {
             })) {
                 ForEach(ClipboardStore.capacityChoices, id: \.self) { Text("\($0) items").tag($0) }
             }
+            Divider()
+            Button(shortcut.isRegistered
+                   ? "Change Shortcut (\(shortcut.combo.display))…"
+                   : "Change Shortcut (\(shortcut.combo.display) is used by another app)…") {
+                shortcut.startRecording()
+            }
+            Button("Reset Shortcut to \(TrayShortcut.Combo.standard.display)") { shortcut.resetToStandard() }
+                .disabled(shortcut.combo == .standard && shortcut.isRegistered)
             Divider()
             Button("Reset Learning") {
                 usage.reset()
@@ -411,40 +388,25 @@ struct TrayView: View {
         .fixedSize()
     }
 
-    @ViewBuilder private func cards(_ group: TrayGroup) -> some View {
-        ForEach(Array(group.items.enumerated()), id: \.element.id) { offset, item in
-            ClipCard(
-                item: item,
-                selected: group.start + offset == selection.index,
-                markNumber: selection.marked.firstIndex(of: item.id).map { $0 + 1 },
-                onDelete: { delete(item) }
-            )
-                .id(item.id)
-                .background(CardAnchor(itemID: item.id))
-                .onTapGesture { tapped(item) }
-                .contextMenu {
-                    Button("Paste") { onPaste(item) }
-                    Button("Copy") { store.copy(selection.group(for: item, in: store.items)) }
-                    Divider()
-                    Button("Delete") { delete(item) }
-                }
-        }
-    }
-
-    private func header(_ title: String, icon: NSImage?, count: Int) -> some View {
-        HStack(spacing: 5) {
-            if let icon {
-                Image(nsImage: icon).resizable().aspectRatio(contentMode: .fit).frame(width: 14, height: 14)
+    private func card(_ item: ClipItem, index: Int) -> some View {
+        ClipCard(
+            item: item,
+            selected: index == selection.index,
+            markNumber: selection.marked.firstIndex(of: item.id).map { $0 + 1 },
+            onDelete: { delete(item) }
+        )
+            .id(item.id)
+            .background(CardAnchor(itemID: item.id))
+            .onTapGesture { tapped(item) }
+            .contextMenu {
+                Button("Paste") { onPaste(item) }
+                Button("Copy") { store.copy(selection.group(for: item, in: store.items)) }
+                Divider()
+                Button("Delete") { delete(item) }
             }
-            Text(title).font(.system(size: 11, weight: .semibold))
-            Text("\(count)").font(.system(size: 11)).foregroundStyle(.tertiary)
-            Spacer(minLength: 0)
-        }
-        .foregroundStyle(.secondary)
-        .frame(height: Self.headerHeight)
     }
 
-    /// Scrolls to the top, so the first group's header shows too, after the grid has laid out its new cards.
+    /// Scrolls to the top after the grid has laid out its new cards.
     private func scrollToTop() {
         DispatchQueue.main.async { _ = scroller.scrollView?.scrollVertically(by: -.greatestFiniteMagnitude) }
     }
@@ -505,18 +467,10 @@ struct TrayView: View {
         return columns * Self.cardWidth + (columns - 1) * Self.spacing + 2 * Self.padding
     }
 
-    /// Grows with the shown cards and group headers up to `visibleRows` rows (plus a header when grouped), then scrolls.
-    private func gridHeight(_ groups: [TrayGroup]) -> CGFloat {
-        let headed = groups.first?.title != nil
-        let header = headed ? Self.headerHeight + Self.spacing : 0
-        var content = -Self.spacing
-        for group in groups where !group.items.isEmpty {
-            let rows = CGFloat((group.items.count + Self.columns - 1) / Self.columns)
-            content += header + rows * (Self.cardHeight + Self.spacing)
-        }
-        let rows = CGFloat(Self.visibleRows)
-        let cap = header + rows * Self.cardHeight + (rows - 1) * Self.spacing
-        return min(content, cap) + 2 * Self.padding
+    /// Grows with the shown cards up to `visibleRows` rows, then scrolls. The same grouped or not.
+    private func gridHeight(count: Int) -> CGFloat {
+        let rows = CGFloat(min((count + Self.columns - 1) / Self.columns, Self.visibleRows))
+        return rows * Self.cardHeight + (rows - 1) * Self.spacing + 2 * Self.padding
     }
 
     private func setLaunchAtLogin(_ enabled: Bool) {

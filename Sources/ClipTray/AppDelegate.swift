@@ -1,5 +1,5 @@
 import AppKit
-import Carbon
+import Combine
 import ServiceManagement
 import SwiftUI
 
@@ -13,7 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
     private let store: ClipboardStore
     private let selection: TraySelection
     private let areaCapture = AreaCapture()
-    private var trayHotKey: HotKey?
+    private var shortcut: TrayShortcut!
+    private var shortcutObserver: AnyCancellable?
     /// Items of the current drag out of the tray, counted in UsageStats if dropped.
     private var draggedItems: [ClipItem] = []
 
@@ -29,11 +30,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
             button.image = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: "ClipTray")
             button.action = #selector(toggleTray(_:))
             button.target = self
-            button.toolTip = "ClipTray (⇧⌘V)"
         }
-        trayHotKey = HotKey(keyCode: kVK_ANSI_V, modifiers: cmdKey | shiftKey) { [weak self] in
+        shortcut = TrayShortcut { [weak self] in
             guard let self, let button = statusItem.button else { return }
             toggleTray(button)
+        }
+        shortcutObserver = shortcut.$combo.sink { [weak self] combo in
+            self?.statusItem.button?.toolTip = "ClipTray (\(combo.display))"
         }
         enableLaunchAtLoginOnFirstRun()
         // The area-capture shortcut needs Accessibility to see keys in other apps; ask up front.
@@ -51,8 +54,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
 
     // MARK: - Tray
 
-    /// Opened by clicking the status item or pressing ⇧⌘V anywhere.
-    /// The tray closes on Escape, pasting an item, clicking the status item or pressing ⇧⌘V again,
+    /// Opened by clicking the status item or pressing the tray shortcut anywhere.
+    /// The tray closes on Escape, pasting an item, clicking the status item or pressing the shortcut again,
     /// but not when another app is activated, so items can be dragged out to that app.
     @objc private func toggleTray(_ sender: NSStatusBarButton) {
         if panel != nil {
@@ -61,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
         }
         selection.reset()
         let panel = TrayPanel(
-            rootView: TrayView(store: store, selection: selection, usage: usage, onPaste: { [weak self] in self?.paste($0) }),
+            rootView: TrayView(store: store, selection: selection, usage: usage, shortcut: shortcut, onPaste: { [weak self] in self?.paste($0) }),
             anchor: sender
         )
         panel.onCardDrag = { [weak self] card, event in self?.drag(from: card, event: event) ?? false }
@@ -87,6 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
     }
 
     private func closeTray() {
+        shortcut.cancelRecording()
         panel?.orderOut(nil)
         panel = nil
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
@@ -96,8 +100,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
     /// Arrow keys move the selection, Return pastes, Escape clears the search, then closes. Other keys go to the
     /// search field, as do ←/→ with a modifier.
     private func handleKey(_ event: NSEvent) -> Bool {
-        let groups = selection.groups(store.items)
-        let items = groups.flatMap(\.items)
+        if shortcut.record(event) { return true }
+        let items = selection.visible(store.items)
         let last = max(items.count - 1, 0)
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if modifiers == .command, let digit = event.charactersIgnoringModifiers.flatMap(Int.init),
@@ -114,7 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
         case 123: selection.moveByKeyboard(to: max(selection.index - 1, 0))
         case 124: selection.moveByKeyboard(to: min(selection.index + 1, last))
         case 126, 125:
-            if let index = selection.verticalNeighbor(of: selection.index, step: event.keyCode == 126 ? -1 : 1, in: groups) {
+            if let index = selection.verticalNeighbor(of: selection.index, step: event.keyCode == 126 ? -1 : 1, count: items.count) {
                 selection.moveByKeyboard(to: index)
             }
         case 36, 76:
