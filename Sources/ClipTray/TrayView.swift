@@ -183,10 +183,13 @@ final class TraySelection: ObservableObject {
 
     /// The footer shows the custom history size field; AppDelegate's key monitor leaves keys to it.
     @Published var isEditingCapacity = false
+    /// The settings popover is open; AppDelegate's key monitor leaves keys to it, except Escape, which closes it.
+    @Published var isShowingSettings = false
 
     func reset() {
         cancelPendingClear()
         isEditingCapacity = false
+        isShowingSettings = false
         dropTargeted = false
         query = ""
         filter = .all
@@ -195,6 +198,45 @@ final class TraySelection: ObservableObject {
         marked = []
         rangeStart = nil
         bandBase = []
+    }
+}
+
+extension ClipItem.Kind {
+    /// Color coding each type in the cards and the type filter.
+    var color: Color {
+        switch self {
+        case .text: return .blue
+        case .url: return .green
+        case .image: return .purple
+        case .files: return .orange
+        case .other: return .gray
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .text: return "text.alignleft"
+        case .url: return "link"
+        case .image: return "photo"
+        case .files: return "doc"
+        case .other: return "questionmark"
+        }
+    }
+}
+
+/// White type symbol on a disc of the type's color.
+private struct KindBadge: View {
+    let kind: ClipItem.Kind
+    var side: CGFloat = 18
+
+    var body: some View {
+        Image(systemName: kind.symbol)
+            .font(.system(size: side * 0.5, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: side, height: side)
+            .background(Circle().fill(LinearGradient(colors: [kind.color.opacity(0.85), kind.color],
+                                                     startPoint: .top, endPoint: .bottom)))
+            .shadow(color: .black.opacity(0.2), radius: 1, y: 0.5)
     }
 }
 
@@ -298,20 +340,7 @@ struct TrayView: View {
     var body: some View {
         let items = selection.visible(store.items)
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                // On the left, like a window's close button.
-                Button(action: onClose) {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .help("Close (Esc)")
-                .padding(.horizontal, 8)
-                MoveHandle()
-            }
-            .frame(height: 18)
-            .overlay(Capsule().fill(Color.secondary.opacity(0.4)).frame(width: 36, height: 5).allowsHitTesting(false))
+            TrayHeader(onClose: onClose)
             if store.items.isEmpty {
                 // As tall as the tray with one card: the controls are laid out but hidden.
                 VStack(spacing: 0) {
@@ -319,10 +348,11 @@ struct TrayView: View {
                     Color.clear.frame(height: gridHeight(count: 1))
                 }
                 .overlay(
-                    VStack(spacing: 8) {
-                        Image(systemName: "doc.on.clipboard")
-                            .font(.system(size: 32))
-                            .foregroundStyle(.secondary)
+                    VStack(spacing: 12) {
+                        HStack(spacing: 10) {
+                            ForEach([ClipItem.Kind.text, .image, .files, .url], id: \.self) { KindBadge(kind: $0, side: 30) }
+                        }
+                        .opacity(0.8)
                         Text("Copy or drop something and it will appear here")
                             .font(.callout)
                             .foregroundStyle(.secondary)
@@ -447,48 +477,36 @@ struct TrayView: View {
     }
 
     private var settingsMenu: some View {
-        Menu {
-            Toggle("Launch at Login", isOn: $footer.launchAtLogin)
-            Picker("History Size", selection: Binding(get: { store.capacity }, set: setCapacity)) {
-                // A custom size is listed too, so it gets the checkmark.
-                ForEach(Array(Set(ClipboardStore.capacityChoices + [store.capacity])).sorted(), id: \.self) {
-                    Text("\($0) items").tag($0)
-                }
-            }
-            Button("Custom History Size…") {
-                shortcut.cancelRecording()
-                footer.capacityText = "\(store.capacity)"
-                footer.capacityProblem = nil
-                selection.isEditingCapacity = true
-                DispatchQueue.main.async { focus = .capacity }
-            }
-            Picker("Tile Size", selection: $selection.tileSize) {
-                ForEach(TileSize.allCases, id: \.self) { Text($0.label).tag($0) }
-            }
-            Divider()
-            Button(shortcut.isRegistered
-                   ? "Change Shortcut (\(shortcut.combo.display))…"
-                   : "Change Shortcut (\(shortcut.combo.display) is used by another app)…") {
-                endCapacityEditing()
-                shortcut.startRecording()
-            }
-            Button("Reset Shortcut to \(TrayShortcut.Combo.standard.display)") { shortcut.resetToStandard() }
-                .disabled(shortcut.combo == .standard && shortcut.isRegistered)
-            Divider()
-            Button("Reset Tray Position", action: onResetPosition)
-            Divider()
-            Button("Reset Learning") {
-                usage.reset()
-                selection.sortFilterKinds()
-            }
-            .disabled(usage.isEmpty)
-        } label: {
-            Image(systemName: "gearshape")
+        Button { selection.isShowingSettings.toggle() } label: {
+            Image(systemName: "gearshape.fill")
+                .font(.system(size: 13))
+                .foregroundStyle(selection.isShowingSettings ? Color.accentColor : Color.secondary)
+                .frame(width: 22, height: 22)
+                .background(Circle().fill(Color.primary.opacity(selection.isShowingSettings ? 0.12 : 0.06)))
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
+        .buttonStyle(.plain)
         .help("Settings")
+        .popover(isPresented: $selection.isShowingSettings, arrowEdge: .top) {
+            SettingsView(
+                store: store, selection: selection, usage: usage, shortcut: shortcut,
+                launchAtLogin: $footer.launchAtLogin,
+                setCapacity: setCapacity,
+                onCustomCapacity: {
+                    selection.isShowingSettings = false
+                    shortcut.cancelRecording()
+                    footer.capacityText = "\(store.capacity)"
+                    footer.capacityProblem = nil
+                    selection.isEditingCapacity = true
+                    DispatchQueue.main.async { focus = .capacity }
+                },
+                onChangeShortcut: {
+                    selection.isShowingSettings = false
+                    endCapacityEditing()
+                    shortcut.startRecording()
+                },
+                onResetPosition: onResetPosition
+            )
+        }
         .onChange(of: footer.launchAtLogin, perform: setLaunchAtLogin)
     }
 
@@ -707,9 +725,11 @@ private struct ClipCard: View {
             .padding(.trailing, 12)
             preview
                 .frame(width: size.cardWidth - 16, height: size.previewHeight)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color(nsColor: .textBackgroundColor)))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .shadow(color: .black.opacity(0.18), radius: 1.5, y: 1)
             HStack(spacing: 4) {
+                KindBadge(kind: item.kind, side: 14)
                 Text(item.detail)
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
@@ -740,14 +760,15 @@ private struct ClipCard: View {
         }
         .padding(8)
         .frame(width: size.cardWidth, height: size.cardHeight, alignment: .top)
-        .background(
-            RoundedRectangle(cornerRadius: 10)
-                .fill(markNumber != nil ? Color.accentColor.opacity(0.25) : Color.primary.opacity(selected ? 0.12 : 0.05))
-        )
+        .background(background)
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(Color.accentColor, lineWidth: selected ? 2 : 0)
         )
+        // The selected card lifts off the tray.
+        .shadow(color: .black.opacity(selected ? 0.3 : 0.12), radius: selected ? 6 : 2, y: selected ? 3 : 1)
+        .scaleEffect(selected ? 1.03 : 1)
+        .animation(.spring(response: 0.25, dampingFraction: 0.7), value: selected)
         .overlay(alignment: .topTrailing) {
             Button(action: onDelete) {
                 Image(systemName: "xmark.circle.fill")
@@ -760,6 +781,18 @@ private struct ClipCard: View {
         }
         .contentShape(Rectangle())
         .help(item.sourceName.map { "Copied from \($0)" } ?? "")
+    }
+
+    /// Tinted with the type's color, or the accent color when marked, with a light top edge.
+    private var background: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let tint = markNumber != nil ? Color.accentColor : item.kind.color
+        return shape
+            .fill(Color.primary.opacity(selected ? 0.1 : 0.05))
+            .overlay(shape.fill(LinearGradient(colors: [tint.opacity(markNumber != nil ? 0.3 : 0.16), tint.opacity(markNumber != nil ? 0.2 : 0.04)],
+                                               startPoint: .top, endPoint: .bottom)))
+            .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.25), .white.opacity(0.03)],
+                                                       startPoint: .top, endPoint: .bottom), lineWidth: 0.5))
     }
 
     @ViewBuilder private var preview: some View {
@@ -859,6 +892,12 @@ private struct PointerTracker: NSViewRepresentable {
 
         override var isFlipped: Bool { true }
 
+        // AppKit does not always call updateTrackingAreas for a view whose frame never changes, as in the header.
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            updateTrackingAreas()
+        }
+
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
             trackingAreas.forEach(removeTrackingArea)
@@ -873,20 +912,84 @@ private struct PointerTracker: NSViewRepresentable {
     }
 }
 
+/// Pointer over the header's close button or drag strip, and whether the tray is being dragged.
+private final class HeaderState: ObservableObject {
+    @Published var closeHovered = false
+    @Published var handleHovered = false
+    @Published var dragging = false
+}
+
+/// Close button and the strip that moves the tray, with a grabber in the middle.
+private struct TrayHeader: View {
+    let onClose: () -> Void
+    @StateObject private var state = HeaderState()
+
+    var body: some View {
+        HStack(spacing: 0) {
+            // On the left, like a window's close button; turns red under the pointer.
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 7, weight: .heavy))
+                    .foregroundStyle(state.closeHovered ? Color.white : Color.secondary)
+                    .frame(width: 14, height: 14)
+                    .background(Circle().fill(state.closeHovered ? Color.red : Color.primary.opacity(0.12)))
+                    .overlay(Circle().strokeBorder(Color.black.opacity(state.closeHovered ? 0.15 : 0), lineWidth: 0.5))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .background(PointerTracker { state.closeHovered = $0 != nil })
+            .help("Close (Esc)")
+            .padding(.horizontal, 10)
+            MoveHandle { state.dragging = $0 }
+                .background(PointerTracker { state.handleHovered = $0 != nil })
+        }
+        .overlay(grabber.allowsHitTesting(false))
+        // Clear of the tray's rounded top edge: the close button sits as far from the top as from the left.
+        .padding(.top, 6)
+        .frame(height: 32)
+        .animation(.easeOut(duration: 0.15), value: state.closeHovered)
+        .animation(.spring(response: 0.25, dampingFraction: 0.7), value: state.handleHovered)
+        .animation(.spring(response: 0.25, dampingFraction: 0.7), value: state.dragging)
+    }
+
+    /// Widens under the pointer and takes the accent color while the tray is dragged.
+    private var grabber: some View {
+        let active = state.handleHovered || state.dragging
+        return Capsule()
+            .fill(state.dragging
+                  ? AnyShapeStyle(Color.accentColor)
+                  : AnyShapeStyle(LinearGradient(colors: [Color.secondary.opacity(active ? 0.75 : 0.45), Color.secondary.opacity(active ? 0.55 : 0.3)],
+                                                 startPoint: .top, endPoint: .bottom)))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.15), radius: 0.5, y: 0.5)
+            .frame(width: active ? 52 : 38, height: 5)
+    }
+}
+
 /// Strip along the top of the tray that moves it when dragged. Tracks the drag itself rather than with performDrag,
 /// so it knows when the drag ends.
 private struct MoveHandle: NSViewRepresentable {
+    /// Called with true when a drag starts and false when it ends.
+    let onDragging: (Bool) -> Void
+
     func makeNSView(context: Context) -> HandleView {
         let view = HandleView()
         view.toolTip = "Drag to move the tray"
+        view.onDragging = onDragging
         return view
     }
 
-    func updateNSView(_ view: HandleView, context: Context) {}
+    func updateNSView(_ view: HandleView, context: Context) {
+        view.onDragging = onDragging
+    }
 
     final class HandleView: NSView {
+        var onDragging: ((Bool) -> Void)?
+
         override func mouseDown(with event: NSEvent) {
             guard let panel = window as? TrayPanel else { return }
+            onDragging?(true)
+            defer { onDragging?(false) }
             let start = NSEvent.mouseLocation, origin = panel.frame.origin
             var moved = false
             while let next = panel.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type == .leftMouseDragged {

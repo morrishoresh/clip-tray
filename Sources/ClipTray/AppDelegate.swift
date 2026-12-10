@@ -104,6 +104,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
     /// search field, as do ←/→ with a modifier.
     private func handleKey(_ event: NSEvent) -> Bool {
         if shortcut.record(event) { return true }
+        // The settings popover is open: Escape closes it, other keys go to it.
+        if selection.isShowingSettings {
+            if event.keyCode == 53 { selection.isShowingSettings = false }
+            return event.keyCode == 53
+        }
         // Typing a custom history size: keys go to its field, which applies on Return; Escape closes it.
         if selection.isEditingCapacity, !event.modifierFlags.contains(.command) {
             if event.keyCode == 53 { selection.isEditingCapacity = false }

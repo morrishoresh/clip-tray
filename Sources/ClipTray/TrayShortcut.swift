@@ -15,9 +15,12 @@ final class TrayShortcut: ObservableObject {
         static let standard = Combo(keyCode: kVK_ANSI_V, modifiers: cmdKey | shiftKey, key: "V")
 
         /// In the system's modifier order, e.g. "⌃⌥⇧⌘V".
-        var display: String {
+        var display: String { parts.joined() }
+
+        /// Modifier symbols in the system's order, then the key, e.g. ["⇧", "⌘", "V"].
+        var parts: [String] {
             [(controlKey, "⌃"), (optionKey, "⌥"), (shiftKey, "⇧"), (cmdKey, "⌘")]
-                .filter { modifiers & $0.0 != 0 }.map(\.1).joined() + key
+                .filter { modifiers & $0.0 != 0 }.map(\.1) + [key]
         }
     }
 
