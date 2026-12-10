@@ -128,6 +128,14 @@ final class ClipboardStore: ObservableObject {
         objectWillChange.send()
     }
 
+    /// Counts a paste from the tray or a drop into an app.
+    func recordPaste(_ items: [ClipItem]) {
+        guard !items.isEmpty else { return }
+        items.forEach { $0.pasteCount += 1 }
+        history.save(self.items)
+        objectWillChange.send()
+    }
+
     func remove(_ item: ClipItem) {
         remove([item])
     }

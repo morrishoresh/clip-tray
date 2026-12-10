@@ -190,7 +190,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
     }
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-        if !operation.isEmpty { usage.record(draggedItems) }
+        if !operation.isEmpty {
+            usage.record(draggedItems)
+            store.recordPaste(draggedItems)
+        }
         draggedItems = []
     }
 
@@ -198,7 +201,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
 
     /// Pastes the marked group if `item` is marked, otherwise only `item`.
     private func paste(_ item: ClipItem) {
-        store.copy(selection.group(for: item, in: store.items))
+        let items = selection.group(for: item, in: store.items)
+        store.copy(items)
+        store.recordPaste(items)
         closeTray()
 
         // Posting ⌘V needs Accessibility. Without it the item is still on the clipboard.

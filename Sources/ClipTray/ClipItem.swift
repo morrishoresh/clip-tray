@@ -33,6 +33,8 @@ final class ClipItem: ObservableObject, Identifiable {
     @Published private(set) var thumbnail: NSImage?
     /// Shown in the Favorites tab; never dropped to keep the history size or by Clear. Set through ClipboardStore.
     @Published var isFavorite = false
+    /// Times pasted from the tray or dropped into an app, for sorting by Most Pasted. Set through ClipboardStore.
+    var pasteCount = 0
 
     /// Password managers mark secrets with these (nspasteboard.org); they are never recorded.
     private static let ignoredTypes: Set<String> = [

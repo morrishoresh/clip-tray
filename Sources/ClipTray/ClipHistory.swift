@@ -9,6 +9,8 @@ final class ClipHistory {
         let date: Date
         /// Optional so indexes saved before favorites existed still load.
         let favorite: Bool?
+        /// Optional, like `favorite`, for indexes saved before paste counts existed.
+        let pasteCount: Int?
     }
 
     struct Representation: Codable {
@@ -60,6 +62,7 @@ final class ClipHistory {
                   let stored = try? decoder.decode(StoredItem.self, from: data) else { return nil }
             let item = ClipItem(restoring: stored, id: entry.id, date: entry.date)
             item?.isFavorite = entry.favorite ?? false
+            item?.pasteCount = entry.pasteCount ?? 0
             return item
         }
         savedIDs = Set(items.map(\.id))
@@ -73,7 +76,8 @@ final class ClipHistory {
     }
 
     func save(_ items: [ClipItem]) {
-        let entries = items.map { Entry(id: $0.id, date: $0.date, favorite: $0.isFavorite ? true : nil) }
+        let entries = items.map { Entry(id: $0.id, date: $0.date, favorite: $0.isFavorite ? true : nil,
+                                               pasteCount: $0.pasteCount > 0 ? $0.pasteCount : nil) }
         let added = items.filter { !savedIDs.contains($0.id) }.map { ($0.id, $0.stored) }
         let ids = Set(items.map(\.id))
         let removed = savedIDs.subtracting(ids)

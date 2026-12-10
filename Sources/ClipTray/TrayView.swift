@@ -105,16 +105,31 @@ final class TraySelection: ObservableObject {
     /// Tabs in order, for ⌘1…⌘6.
     var filters: [TrayFilter] { [.all] + filterKinds.map(TrayFilter.kind) + [.favorites] }
 
-    /// Cards shown, in display order: items of `filter` matching `query`, newest first or by app (`grouping`).
+    /// Card order: most recently copied first, or most pasted first. Kept across launches.
+    @Published var sort = TraySort(rawValue: UserDefaults.standard.string(forKey: "sort") ?? "") ?? .recent {
+        didSet {
+            guard sort != oldValue else { return }
+            UserDefaults.standard.set(sort.rawValue, forKey: "sort")
+            index = 0
+        }
+    }
+
+    /// Cards shown, in display order: items of `filter` matching `query`, in `sort` order, by app if `grouping`.
     /// `index` counts in this order.
     func visible(_ items: [ClipItem]) -> [ClipItem] {
         let words = query.split(whereSeparator: \.isWhitespace)
-        let matching = items.filter { item in
+        var matching = items.filter { item in
             filter.includes(item) && words.allSatisfy { item.matches(String($0)) }
+        }
+        if sort == .mostPasted {
+            // Equally pasted cards stay most recent first.
+            matching = matching.enumerated().sorted { a, b in
+                a.element.pasteCount != b.element.pasteCount ? a.element.pasteCount > b.element.pasteCount : a.offset < b.offset
+            }.map(\.element)
         }
         guard grouping == .app else { return matching }
         // Cards of one app together, the most used app first; equally used apps by their newest card.
-        // Within an app, cards stay newest first.
+        // Within an app, cards stay in `sort` order.
         var keys: [String] = []
         var members: [String: [ClipItem]] = [:]
         for item in matching {
@@ -203,15 +218,13 @@ enum TrayFilter: Hashable {
     }
 }
 
-enum TrayGrouping: String, CaseIterable {
-    case none, app
+/// Card order: `recent` is most recently copied first, `mostPasted` is the Frequent toggle.
+enum TraySort: String {
+    case recent, mostPasted
+}
 
-    var label: String {
-        switch self {
-        case .none: return "None"
-        case .app: return "App"
-        }
-    }
+enum TrayGrouping: String {
+    case none, app
 }
 
 enum TileSize: String, CaseIterable {
@@ -359,6 +372,7 @@ struct TrayView: View {
                     }
                     .onChange(of: selection.query) { _ in scrollToTop() }
                     .onChange(of: selection.grouping) { _ in scrollToTop() }
+                    .onChange(of: selection.sort) { _ in scrollToTop() }
                     .onChange(of: selection.filter) { _ in scrollToTop() }
                 }
                 }
@@ -424,7 +438,8 @@ struct TrayView: View {
             HStack {
                 kindPicker
                 Spacer()
-                groupPicker
+                frequentToggle
+                groupToggle
             }
         }
         .padding(.horizontal, Self.padding)
@@ -533,14 +548,24 @@ struct TrayView: View {
         .help("Show one type or the favorites (⌘1–⌘\(selection.filters.count)); most used types come first")
     }
 
-    private var groupPicker: some View {
-        Picker("Group by", selection: $selection.grouping) {
-            ForEach(TrayGrouping.allCases, id: \.self) { Text($0.label).tag($0) }
-        }
-        .pickerStyle(.segmented)
-        .controlSize(.small)
-        .font(.caption)
-        .fixedSize()
+    private var frequentToggle: some View {
+        Toggle("Frequent", isOn: Binding(get: { selection.sort == .mostPasted },
+                                         set: { selection.sort = $0 ? .mostPasted : .recent }))
+            .toggleStyle(.button)
+            .controlSize(.small)
+            .font(.caption)
+            .fixedSize()
+            .help("Most pasted first; pastes from the tray and drops into apps count. Off: most recently copied first")
+    }
+
+    private var groupToggle: some View {
+        Toggle("Group by App", isOn: Binding(get: { selection.grouping == .app },
+                                             set: { selection.grouping = $0 ? .app : .none }))
+            .toggleStyle(.button)
+            .controlSize(.small)
+            .font(.caption)
+            .fixedSize()
+            .help("Cards of one app together, most used app first")
     }
 
     private func card(_ item: ClipItem, index: Int) -> some View {
