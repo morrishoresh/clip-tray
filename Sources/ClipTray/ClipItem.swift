@@ -1,5 +1,6 @@
 import AppKit
 import QuickLookThumbnailing
+import UniformTypeIdentifiers
 
 /// One clipboard entry: every representation of every pasteboard item, plus a preview.
 final class ClipItem: ObservableObject, Identifiable {
@@ -133,10 +134,15 @@ final class ClipItem: ObservableObject, Identifiable {
     }
 
     /// One pasteboard item per original pasteboard item, e.g. one per file. Used for paste and drag.
-    func pasteboardItems() -> [NSPasteboardItem] {
-        representations.map { reps in
+    /// A drag of files leaves out their name text: some apps, e.g. WhatsApp, refuse a dropped file that comes with text.
+    func pasteboardItems(forDrag: Bool = false) -> [NSPasteboardItem] {
+        let dropsText = forDrag && kind == .files
+        return representations.map { reps in
             let item = NSPasteboardItem()
-            for (type, data) in reps { item.setData(data, forType: type) }  // In order: first set is preferred.
+            for (type, data) in reps {  // In order: first set is preferred.
+                if dropsText, UTType(type.rawValue)?.conforms(to: .plainText) == true { continue }
+                item.setData(data, forType: type)
+            }
             return item
         }
     }

@@ -109,7 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
                 draggingItems.append(draggingItem)
                 continue
             }
-            for (i, pasteboardItem) in item.pasteboardItems().enumerated() {
+            for (i, pasteboardItem) in item.pasteboardItems(forDrag: true).enumerated() {
                 let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
                 draggingItem.setDraggingFrame(card.bounds, contents: i == 0 ? image : nil)
                 draggingItems.append(draggingItem)
