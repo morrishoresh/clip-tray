@@ -944,9 +944,9 @@ private struct TrayHeader: View {
                 .background(PointerTracker { state.handleHovered = $0 != nil })
         }
         .overlay(grabber.allowsHitTesting(false))
-        // Clear of the tray's rounded top edge: the close button sits as far from the top as from the left.
-        .padding(.top, 6)
-        .frame(height: 32)
+        .frame(height: 24)
+        // Clear of the tray's rounded top edge, and as far from the search field as from the top.
+        .padding(.vertical, 6)
         .animation(.easeOut(duration: 0.15), value: state.closeHovered)
         .animation(.spring(response: 0.25, dampingFraction: 0.7), value: state.handleHovered)
         .animation(.spring(response: 0.25, dampingFraction: 0.7), value: state.dragging)
