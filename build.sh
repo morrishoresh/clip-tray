@@ -15,8 +15,7 @@ iconutil -c icns build/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
 
 swiftc "${SWIFT_FLAGS[@]}" Sources/ClipTray/*.swift -o "$APP/Contents/MacOS/ClipTray"
 cp Info.plist "$APP/Contents/Info.plist"
-# Identifier-only designated requirement keeps the Accessibility grant (needed to paste) across rebuilds.
-codesign --force --sign - --requirements '=designated => identifier "com.morrishoresh.ClipTray"' "$APP"
+codesign --force --sign - "$APP"
 echo "Built $APP"
 
 if [[ "${1:-}" == "install" ]]; then
