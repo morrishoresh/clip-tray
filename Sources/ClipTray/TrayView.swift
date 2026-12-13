@@ -318,6 +318,7 @@ struct TrayView: View {
     /// Observed so the app order re-sorts when the learned usage is reset.
     @ObservedObject var usage: UsageStats
     @ObservedObject var shortcut: TrayShortcut
+    let position: PanelPosition
     let onPaste: (ClipItem) -> Void
     /// Puts the tray back under the status item after it was dragged elsewhere.
     let onResetPosition: () -> Void
@@ -340,7 +341,7 @@ struct TrayView: View {
     var body: some View {
         let items = selection.visible(store.items)
         VStack(spacing: 0) {
-            TrayHeader(onClose: onClose)
+            TrayHeader(position: position, onClose: onClose, onResetPosition: onResetPosition)
             if store.items.isEmpty {
                 // As tall as the tray with one card: the controls are laid out but hidden.
                 VStack(spacing: 0) {
@@ -503,8 +504,7 @@ struct TrayView: View {
                     selection.isShowingSettings = false
                     endCapacityEditing()
                     shortcut.startRecording()
-                },
-                onResetPosition: onResetPosition
+                }
             )
         }
         .onChange(of: footer.launchAtLogin, perform: setLaunchAtLogin)
@@ -912,16 +912,20 @@ private struct PointerTracker: NSViewRepresentable {
     }
 }
 
-/// Pointer over the header's close button or drag strip, and whether the tray is being dragged.
+/// Pointer over the header's buttons or drag strip, and whether the tray is being dragged.
 private final class HeaderState: ObservableObject {
     @Published var closeHovered = false
+    @Published var resetHovered = false
     @Published var handleHovered = false
     @Published var dragging = false
 }
 
-/// Close button and the strip that moves the tray, with a grabber in the middle.
+/// Close button, the strip that moves the tray with a grabber in the middle, and, once moved, a button that puts it
+/// back under the menu-bar icon.
 private struct TrayHeader: View {
+    @ObservedObject var position: PanelPosition
     let onClose: () -> Void
+    let onResetPosition: () -> Void
     @StateObject private var state = HeaderState()
 
     var body: some View {
@@ -942,12 +946,28 @@ private struct TrayHeader: View {
             .padding(.horizontal, 10)
             MoveHandle { state.dragging = $0 }
                 .background(PointerTracker { state.handleHovered = $0 != nil })
+            Button(action: onResetPosition) {
+                Image(systemName: "arrow.counterclockwise")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(state.resetHovered ? Color.primary : Color.secondary)
+                    .frame(width: 14, height: 14)
+                    .background(Circle().fill(Color.primary.opacity(state.resetHovered ? 0.2 : 0.12)))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .background(PointerTracker { state.resetHovered = $0 != nil })
+            .help("Reset Position")
+            .padding(.horizontal, 10)
+            .opacity(position.topLeft == nil ? 0 : 1)
+            .disabled(position.topLeft == nil)
         }
         .overlay(grabber.allowsHitTesting(false))
         .frame(height: 24)
         // Clear of the tray's rounded top edge, and as far from the search field as from the top.
         .padding(.vertical, 6)
         .animation(.easeOut(duration: 0.15), value: state.closeHovered)
+        .animation(.easeOut(duration: 0.15), value: state.resetHovered)
+        .animation(.easeOut(duration: 0.15), value: position.topLeft == nil)
         .animation(.spring(response: 0.25, dampingFraction: 0.7), value: state.handleHovered)
         .animation(.spring(response: 0.25, dampingFraction: 0.7), value: state.dragging)
     }

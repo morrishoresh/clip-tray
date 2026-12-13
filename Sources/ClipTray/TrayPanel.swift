@@ -1,10 +1,20 @@
 import AppKit
 import SwiftUI
 
+/// Top-left corner the tray was dragged to, in screen coordinates, kept across launches; nil puts it under the status item.
+final class PanelPosition: ObservableObject {
+    private static let key = "trayTopLeft"
+
+    @Published var topLeft: NSPoint? = UserDefaults.standard.string(forKey: PanelPosition.key).map(NSPointFromString) {
+        didSet { UserDefaults.standard.set(topLeft.map(NSStringFromPoint), forKey: Self.key) }
+    }
+}
+
 /// Borderless floating panel used for the tray instead of NSPopover, which closes itself
 /// when other apps activate. This panel only closes when AppDelegate orders it out.
 final class TrayPanel: NSPanel {
     private weak var anchor: NSStatusBarButton?
+    private let position: PanelPosition
     private var resizeObserver: NSObjectProtocol?
     private var mouseDown: NSEvent?
     /// Card under the previous mouse-down; a double-click pastes only if both clicks hit the same card.
@@ -35,8 +45,9 @@ final class TrayPanel: NSPanel {
     }
     private var dropView: DropHostingView<AnyView> { contentView as! DropHostingView<AnyView> }
 
-    init<Content: View>(rootView: Content, anchor: NSStatusBarButton) {
+    init<Content: View>(rootView: Content, anchor: NSStatusBarButton, position: PanelPosition) {
         self.anchor = anchor
+        self.position = position
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isOpaque = false
         backgroundColor = .clear
@@ -164,27 +175,21 @@ final class TrayPanel: NSPanel {
         orderFrontRegardless()
     }
 
-    /// Top-left corner the tray was dragged to, in screen coordinates, kept across launches; nil puts it under the status item.
-    private var movedTopLeft: NSPoint? {
-        get { UserDefaults.standard.string(forKey: "trayTopLeft").map(NSPointFromString) }
-        set { UserDefaults.standard.set(newValue.map(NSStringFromPoint), forKey: "trayTopLeft") }
-    }
-
     /// Called when MoveHandle finishes dragging the tray.
     func endMove() {
-        movedTopLeft = NSPoint(x: frame.minX, y: frame.maxY)
+        position.topLeft = NSPoint(x: frame.minX, y: frame.maxY)
         reposition()
     }
 
     func resetPosition() {
-        movedTopLeft = nil
+        position.topLeft = nil
         reposition()
     }
 
     /// Puts the panel where it was dragged, or centers it under the status item; kept on screen either way.
     func reposition() {
         // A dragged position on a screen that is no longer attached falls back to the status item.
-        if let topLeft = movedTopLeft,
+        if let topLeft = position.topLeft,
            let screen = NSScreen.screens.first(where: { $0.frame.insetBy(dx: -1, dy: -1).contains(topLeft) }) {
             let visible = screen.visibleFrame
             let origin = NSPoint(x: min(max(topLeft.x, visible.minX), visible.maxX - frame.width),

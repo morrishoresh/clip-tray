@@ -8,6 +8,7 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
     private var statusItem: NSStatusItem!
     private var panel: TrayPanel?
+    private let position = PanelPosition()
     private var keyMonitor: Any?
     private let usage = UsageStats()
     private let store: ClipboardStore
@@ -64,11 +65,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
         }
         selection.reset()
         let panel = TrayPanel(
-            rootView: TrayView(store: store, selection: selection, usage: usage, shortcut: shortcut,
+            rootView: TrayView(store: store, selection: selection, usage: usage, shortcut: shortcut, position: position,
                              onPaste: { [weak self] in self?.paste($0) },
                              onResetPosition: { [weak self] in self?.panel?.resetPosition() },
                              onClose: { [weak self] in self?.closeTray() }),
-            anchor: sender
+            anchor: sender,
+            position: position
         )
         panel.onCardDrag = { [weak self] card, event in self?.drag(from: card, event: event) ?? false }
         panel.onCardDoubleClick = { [weak self] id in

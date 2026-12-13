@@ -12,7 +12,6 @@ struct SettingsView: View {
     let onCustomCapacity: () -> Void
     /// Closes the popover and records a new shortcut in the footer.
     let onChangeShortcut: () -> Void
-    let onResetPosition: () -> Void
 
     var body: some View {
         VStack(spacing: 10) {
@@ -67,10 +66,6 @@ struct SettingsView: View {
                 .padding(.leading, Self.indent)
             }
             card {
-                row("Tray Position", symbol: "macwindow", color: .teal, detail: "Under the menu bar icon") {
-                    Chip(title: "Reset", selected: false, action: onResetPosition)
-                }
-                Divider().padding(.leading, Self.indent)
                 row("Learned Order", symbol: "brain", color: .pink, detail: "Types and apps by use") {
                     Chip(title: "Reset", selected: false) {
                         usage.reset()
