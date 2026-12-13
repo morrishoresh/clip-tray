@@ -201,13 +201,16 @@ final class ClipItem: ObservableObject, Identifiable {
     }
 
     /// One pasteboard item per original pasteboard item, e.g. one per file. Used for paste and drag.
-    /// A drag of files leaves out their name text: some apps, e.g. WhatsApp, refuse a dropped file that comes with text.
+    /// A drag of files leaves out their name text and icon: some apps, e.g. WhatsApp, refuse a dropped file that comes
+    /// with text, and take the icon (com.apple.icns from Finder) as an image instead of the file.
     func pasteboardItems(forDrag: Bool = false) -> [NSPasteboardItem] {
-        let dropsText = forDrag && kind == .files
+        let filesOnly = forDrag && kind == .files
         return representations.map { reps in
             let item = NSPasteboardItem()
             for (type, data) in reps {  // In order: first set is preferred.
-                if dropsText, UTType(type.rawValue)?.conforms(to: .plainText) == true { continue }
+                if filesOnly, let utType = UTType(type.rawValue), utType.conforms(to: .plainText) || utType.conforms(to: .image) {
+                    continue
+                }
                 item.setData(data, forType: type)
             }
             return item
