@@ -102,6 +102,15 @@ final class TraySelection: ObservableObject {
         }
     }
 
+    /// Favorites also show in All and the type tabs; when off, only in Favorites. Kept across launches.
+    @Published var showsFavoritesInOtherTabs = UserDefaults.standard.object(forKey: "showsFavoritesInOtherTabs") as? Bool ?? true {
+        didSet {
+            guard showsFavoritesInOtherTabs != oldValue else { return }
+            UserDefaults.standard.set(showsFavoritesInOtherTabs, forKey: "showsFavoritesInOtherTabs")
+            index = 0
+        }
+    }
+
     /// Tabs in order, for ⌘1…⌘6.
     var filters: [TrayFilter] { [.all] + filterKinds.map(TrayFilter.kind) + [.favorites] }
 
@@ -119,7 +128,8 @@ final class TraySelection: ObservableObject {
     func visible(_ items: [ClipItem]) -> [ClipItem] {
         let words = query.split(whereSeparator: \.isWhitespace)
         var matching = items.filter { item in
-            filter.includes(item) && words.allSatisfy { item.matches(String($0)) }
+            filter.includes(item) && (filter == .favorites || showsFavoritesInOtherTabs || !item.isFavorite)
+                && words.allSatisfy { item.matches(String($0)) }
         }
         if sort == .mostPasted {
             // Equally pasted cards stay most recent first.
@@ -595,7 +605,7 @@ struct TrayView: View {
             markNumber: selection.marked.firstIndex(of: item.id).map { $0 + 1 },
             onDelete: { delete(item) },
             onCopy: { copy(item) },
-            onFavorite: { store.setFavorite(selection.group(for: item, in: store.items), !item.isFavorite) }
+            onFavorite: { toggleFavorite(item) }
         )
             .id(item.id)
             .background(CardAnchor(itemID: item.id))
@@ -603,9 +613,7 @@ struct TrayView: View {
             .contextMenu {
                 Button("Paste") { onPaste(item) }
                 Button("Copy to Clipboard") { copy(item) }
-                Button(item.isFavorite ? "Remove from Favorites" : "Add to Favorites") {
-                    store.setFavorite(selection.group(for: item, in: store.items), !item.isFavorite)
-                }
+                Button(item.isFavorite ? "Remove from Favorites" : "Add to Favorites") { toggleFavorite(item) }
                 Divider()
                 Button("Delete") { delete(item) }
             }
@@ -653,6 +661,12 @@ struct TrayView: View {
         store.copy(selection.group(for: item, in: store.items))
         selection.index = 0
         scrollToTop()
+    }
+
+    /// The card leaves the tab when it becomes a favorite while favorites show only in Favorites, or stops being one there.
+    private func toggleFavorite(_ item: ClipItem) {
+        store.setFavorite(selection.group(for: item, in: store.items), !item.isFavorite)
+        selection.index = min(selection.index, max(selection.visible(store.items).count - 1, 0))
     }
 
     private func delete(_ item: ClipItem) {
