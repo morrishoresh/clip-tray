@@ -31,6 +31,15 @@ final class AreaCapture {
     /// Mouse location during the drag, in global screen coordinates.
     private(set) var pointer: NSPoint?
 
+    /// ⌘⌘ is held and no area is being marked yet.
+    var isArmed: Bool { !overlays.isEmpty && dragStart == nil }
+
+    /// Ends ⌘⌘ without capturing, e.g. after ⌘⌘V.
+    func disarm() {
+        tapEndedAt = nil
+        cancel()
+    }
+
     func start() {
         // Global monitors only receive events once Accessibility is granted; checks again until then.
         guard AXIsProcessTrusted() else {

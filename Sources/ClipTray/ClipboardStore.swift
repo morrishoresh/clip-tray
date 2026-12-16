@@ -112,6 +112,35 @@ final class ClipboardStore: ObservableObject {
         for item in items.reversed() { moveToFront(item) }
     }
 
+    /// Puts only the plain text of the clipboard on it, runs `paste` (which posts ⌘V), then puts the original contents
+    /// back. Neither change is recorded as a new item. Returns false when the clipboard holds no text.
+    @discardableResult
+    func pastePlainText(_ paste: @escaping () -> Void) -> Bool {
+        guard let text = pasteboard.string(forType: .string) else { return false }
+        let saved: [NSPasteboardItem] = (pasteboard.pasteboardItems ?? []).map { item in
+            let copy = NSPasteboardItem()
+            for type in item.types {
+                if let data = item.data(forType: type) { copy.setData(data, forType: type) }
+            }
+            return copy
+        }
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        lastChangeCount = pasteboard.changeCount
+        let plainChangeCount = lastChangeCount
+        paste()
+        // Gives the app time to read the clipboard; skipped if something else was copied meanwhile.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.plainPasteRestoreDelay) { [weak self] in
+            guard let self, pasteboard.changeCount == plainChangeCount else { return }
+            pasteboard.clearContents()
+            pasteboard.writeObjects(saved)
+            lastChangeCount = pasteboard.changeCount
+        }
+        return true
+    }
+
+    private static let plainPasteRestoreDelay: TimeInterval = 0.5
+
     /// Drops the oldest items that are not favorites until at most `capacity` of them are left. Returns whether any were dropped.
     @discardableResult
     private func trim() -> Bool {

@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
     private let selection: TraySelection
     private let areaCapture = AreaCapture()
     private let captureThumbnail = CaptureThumbnail()
+    private let plainTextPaste = PlainTextPaste()
     private var shortcut: TrayShortcut!
     private var shortcutObserver: AnyCancellable?
     /// Items of the current drag out of the tray, counted in UsageStats if dropped.
@@ -52,6 +53,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
             self?.store.recordPaste([item])
         }
         areaCapture.start()
+        plainTextPaste.isArmed = { [weak self] in self?.areaCapture.isArmed ?? false }
+        plainTextPaste.onPaste = { [weak self] in
+            guard let self else { return }
+            areaCapture.disarm()
+            // Out of the event tap's callback, so the tap is not held up. Without text, pastes as ⌘V would.
+            DispatchQueue.main.async {
+                if !self.store.pastePlainText({ Self.postCommandV() }) { Self.postCommandV() }
+            }
+        }
+        plainTextPaste.start()
     }
 
     private func enableLaunchAtLoginOnFirstRun() {
