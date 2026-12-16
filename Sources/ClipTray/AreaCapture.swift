@@ -1,19 +1,23 @@
 import AppKit
 
 /// Screen-area capture shortcut: tap the modifier (⌘ or ⌥) twice and keep it held on the second press, then drag to
-/// mark an area. Releasing the mouse captures the area as PNG and hands it to `onCapture`.
+/// mark an area, or click to take the window under the pointer, or the whole screen where there is no window
+/// (desktop, menu bar, Dock). Releasing the mouse captures it as PNG and hands it to `onCapture`.
 /// Releasing the modifier or pressing any key before that cancels.
 ///
 /// After the second press nothing is shown: invisible overlays only catch the mouse, so the press and drag
-/// don't reach the app underneath. The cursor and selection rectangle appear once the mouse is pressed.
+/// don't reach the app underneath. Once the pointer moves, the window or screen a click would take is tinted.
+/// The cursor and selection rectangle appear once the mouse is pressed.
 ///
 /// Watching keys in other apps needs Accessibility; the capture itself needs Screen Recording.
 final class AreaCapture {
     /// Longest press of the modifier that counts as a tap, and longest pause between the tap and the second press.
     private static let tapInterval: TimeInterval = 0.35
     private static let modifiers: NSEvent.ModifierFlags = [.command, .shift, .option, .control, .function]
+    /// A drag shorter than this both ways is a click.
+    private static let minDragSize: CGFloat = 4
 
-    /// Called on the main thread with the PNG data of a captured area.
+    /// Called on the main thread with the PNG data of a capture.
     var onCapture: ((Data) -> Void)?
 
     /// The modifier tapped twice.
@@ -35,6 +39,10 @@ final class AreaCapture {
     private(set) var selection: NSRect?
     /// Mouse location during the drag, in global screen coordinates.
     private(set) var pointer: NSPoint?
+    /// Frame of the window or screen a click would take, while no area is being marked.
+    private(set) var highlight: NSRect?
+    /// Read once per double tap, when first needed.
+    private var windows: [CaptureTarget.Window]?
 
     /// The modifier is held after its double tap (e.g. ⌘⌘) and no area is being marked yet.
     var isArmed: Bool { !overlays.isEmpty && dragStart == nil }
@@ -126,6 +134,7 @@ final class AreaCapture {
             panel.backgroundColor = .clear
             panel.hasShadow = false
             panel.ignoresMouseEvents = false
+            panel.acceptsMouseMovedEvents = true
             panel.isReleasedWhenClosed = false
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
             let view = SelectionView(frame: NSRect(origin: .zero, size: screen.frame.size))
@@ -144,6 +153,22 @@ final class AreaCapture {
         dragStart = nil
         selection = nil
         pointer = nil
+        highlight = nil
+        windows = nil
+    }
+
+    /// The window or screen under `point`.
+    private func target(at point: NSPoint) -> CaptureTarget? {
+        if windows == nil { windows = CaptureTarget.windows() }
+        return CaptureTarget.under(point, windows: windows ?? [])
+    }
+
+    fileprivate func pointerMoved() {
+        guard !overlays.isEmpty, dragStart == nil else { return }
+        let frame = target(at: NSEvent.mouseLocation)?.frame
+        guard frame != highlight else { return }
+        highlight = frame
+        overlays.forEach { $0.contentView?.needsDisplay = true }
     }
 
     fileprivate func dragBegan() {
@@ -154,6 +179,7 @@ final class AreaCapture {
             return
         }
         NSCursor.crosshair.push()
+        highlight = nil
         dragStart = NSEvent.mouseLocation
         updateSelection()
     }
@@ -164,11 +190,18 @@ final class AreaCapture {
 
     fileprivate func dragEnded() {
         updateSelection()
-        let rect = selection
+        var target: CaptureTarget?
+        if let rect = selection, let dragStart {
+            if rect.width < Self.minDragSize, rect.height < Self.minDragSize {
+                target = self.target(at: dragStart)
+            } else if rect.width >= Self.minDragSize, rect.height >= Self.minDragSize {
+                target = .area(rect)
+            }
+        }
         cancel()
-        guard let rect, rect.width >= 4, rect.height >= 4 else { return }
+        guard let target else { return }
         // Lets the window server remove the overlays before the capture.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.capture(rect) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.capture(target) }
     }
 
     private func updateSelection() {
@@ -180,17 +213,13 @@ final class AreaCapture {
         overlays.forEach { $0.contentView?.needsDisplay = true }
     }
 
-    /// `screencapture -R` takes top-left-origin coordinates relative to the primary screen.
     /// Captures to a file rather than with -c, so the clipboard change is not credited to the frontmost app.
-    private func capture(_ rect: NSRect) {
-        guard let primary = NSScreen.screens.first else { return }
-        let top = primary.frame.maxY - rect.maxY
-        let region = [rect.minX, top, rect.width, rect.height].map { String(Int($0.rounded())) }.joined(separator: ",")
+    private func capture(_ target: CaptureTarget) {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("ClipTray-\(UUID().uuidString).png")
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         // Without -x, screencapture plays the system screenshot sound (if UI sound effects are on).
-        process.arguments = ["-t", "png", "-R", region, file.path]
+        process.arguments = ["-t", "png"] + target.screencaptureArguments + [file.path]
         process.terminationHandler = { [weak self] _ in
             let data = try? Data(contentsOf: file)
             try? FileManager.default.removeItem(at: file)
@@ -203,6 +232,7 @@ final class AreaCapture {
 
 /// Transparent; draws only the marked area, styled like the system's ⌘⇧4 selection:
 /// translucent gray fill, thin light border, and the size next to the pointer.
+/// Before that, tints the window or screen a click would take, as the system's window capture does.
 private final class SelectionView: NSView {
     weak var capture: AreaCapture?
 
@@ -210,9 +240,21 @@ private final class SelectionView: NSView {
     override func mouseDown(with event: NSEvent) { capture?.dragBegan() }
     override func mouseDragged(with event: NSEvent) { capture?.dragMoved() }
     override func mouseUp(with event: NSEvent) { capture?.dragEnded() }
+    override func mouseMoved(with event: NSEvent) { capture?.pointerMoved() }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeAlways, .inVisibleRect], owner: self))
+    }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let selection = capture?.selection, let window else { return }
+        guard let window else { return }
+        if let highlight = capture?.highlight {
+            NSColor.systemBlue.withAlphaComponent(0.25).setFill()
+            window.convertFromScreen(highlight).fill()
+        }
+        guard let selection = capture?.selection else { return }
         let rect = window.convertFromScreen(selection)
         NSColor(white: 0.5, alpha: 0.3).setFill()
         rect.fill()

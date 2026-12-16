@@ -20,9 +20,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
     private let usage = UsageStats()
     private let store: ClipboardStore
     private let selection: TraySelection
-    /// ⌘⌘ copies the image of an area.
+    /// ⌘⌘ copies the image of an area, window or screen.
     private let areaCapture = AreaCapture(modifier: .command)
-    /// ⌥⌥ copies the text in an area.
+    /// ⌥⌥ copies the text in an area, window or screen.
     private let textCapture = AreaCapture(modifier: .option)
     private let captureThumbnail = CaptureThumbnail()
     private let plainTextPaste = PlainTextPaste()
