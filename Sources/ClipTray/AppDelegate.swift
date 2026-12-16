@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
     private var keyMonitor: Any?
     private let tempStore = TempTrayStore()
     private let tempState = TempTrayState()
+    private let savedTrays = SavedTrayStore()
     private var tempPanel: TempTrayPanel?
     /// The current drag started in the temporary tray, so dropping it is not counted as a paste from the main tray.
     private var isDraggingFromTempTray = false
@@ -39,6 +40,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
             button.target = self
         }
         statusItem.button?.toolTip = "ClipTray"
+        // A saved tray deleted from the Saved tab while open in the temporary tray: saving there makes a new one.
+        savedTrays.onDelete = { [weak self] id in
+            if self?.tempStore.savedID == id { self?.tempStore.forgetSaved() }
+        }
         enableLaunchAtLoginOnFirstRun()
         // The area-capture shortcut needs Accessibility to see keys in other apps; ask up front.
         _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
@@ -87,7 +92,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
                              onResetPosition: { [weak self] in self?.panel?.resetPosition() },
                              onClose: { [weak self] in self?.closeTray() },
                              onQuit: { [weak self] in self?.quitFromTray() },
-                             onToggleTempTray: { [weak self] in self?.toggleTempTray() }),
+                             onToggleTempTray: { [weak self] in self?.toggleTempTray() },
+                             savedTrays: savedTrays,
+                             onOpenSavedTray: { [weak self] in self?.openSavedTray($0) }),
             anchor: sender,
             position: position
         )
@@ -197,6 +204,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
 
     private func openTempTray() {
         let panel = TempTrayPanel(rootView: TempTrayView(store: tempStore, state: tempState,
+                                                         onSave: { [weak self] in self?.saveTempTray() },
+                                                         onDeleteSaved: { [weak self] in self?.deleteOpenSavedTray() },
                                                          onClose: { [weak self] in self?.closeTempTray() }))
         panel.onDragAll = { [weak self] view, event in self?.dragTempItems(from: view, event: event) }
         panel.onPaste = { [weak self] in
@@ -232,11 +241,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
         store.copyTarget = { [weak self] in self?.tempStore.add($0) }
     }
 
+    private func deleteOpenSavedTray() {
+        guard let id = tempStore.savedID else { return }
+        savedTrays.delete(id: id)
+        closeTempTray()
+    }
+
+    private func saveTempTray() {
+        let id = savedTrays.save(tempStore.items, as: tempStore.savedID)
+        tempStore.markSaved(as: id)
+    }
+
+    /// Opens the temporary tray with the saved tray's items, replacing what it holds. Save then updates that tray.
+    private func openSavedTray(_ tray: SavedTray) {
+        if tempPanel == nil { openTempTray() }
+        tempStore.load(tray)
+        tempPanel?.makeKeyAndOrderFront(nil)
+    }
+
     /// Empties it; its items were never in the main tray.
     private func closeTempTray() {
         tempPanel?.orderOut(nil)
         tempPanel = nil
-        tempStore.removeAll()
+        tempStore.reset()
         selection.isTempTrayOpen = false
         store.copyTarget = nil
     }

@@ -112,7 +112,7 @@ final class TraySelection: ObservableObject {
     }
 
     /// Tabs in order, for ⌘1…⌘6.
-    var filters: [TrayFilter] { [.all] + filterKinds.map(TrayFilter.kind) + [.favorites] }
+    var filters: [TrayFilter] { [.all] + filterKinds.map(TrayFilter.kind) + [.favorites, .savedTrays] }
 
     /// Card order: most recently copied first, or most pasted first. Kept across launches.
     @Published var sort = TraySort(rawValue: UserDefaults.standard.string(forKey: "sort") ?? "") ?? .recent {
@@ -267,12 +267,15 @@ private struct KindBadge: View {
 
 enum TrayFilter: Hashable {
     case all, favorites, kind(ClipItem.Kind)
+    /// Saved temporary trays rather than cards.
+    case savedTrays
 
     var label: String {
         switch self {
         case .all: return "All"
         case .favorites: return "Favorites"
         case .kind(let kind): return kind.name
+        case .savedTrays: return "Saved"
         }
     }
 
@@ -281,6 +284,7 @@ enum TrayFilter: Hashable {
         case .all: return true
         case .favorites: return item.isFavorite
         case .kind(let kind): return item.kind == kind
+        case .savedTrays: return false
         }
     }
 }
@@ -351,6 +355,8 @@ struct TrayView: View {
     let onClose: () -> Void
     let onQuit: () -> Void
     let onToggleTempTray: () -> Void
+    @ObservedObject var savedTrays: SavedTrayStore
+    let onOpenSavedTray: (SavedTray) -> Void
 
     @StateObject private var footer = FooterState()
     @StateObject private var scroller = TrayScroller()
@@ -370,7 +376,7 @@ struct TrayView: View {
         let items = selection.visible(store.items)
         VStack(spacing: 0) {
             TrayHeader(position: position, onClose: onClose, onResetPosition: onResetPosition)
-            if store.items.isEmpty {
+            if store.items.isEmpty && savedTrays.trays.isEmpty {
                 // As tall as the tray with one card: the controls are laid out but hidden.
                 VStack(spacing: 0) {
                     controls.hidden().disabled(true)
@@ -392,8 +398,10 @@ struct TrayView: View {
                     // The panel becomes key only after it is shown.
                     .onAppear { DispatchQueue.main.async { focus = .search } }
             }
-            if store.items.isEmpty {
-                EmptyView()
+            if selection.filter == .savedTrays {
+                savedTraysGrid
+            } else if store.items.isEmpty {
+                if !savedTrays.trays.isEmpty { emptyGridMessage("Copy or drop something and it will appear here") }
             } else if items.isEmpty {
                 // As tall as one row of cards, so the tray keeps the size it has with one card.
                 Text(selection.filter == .favorites && selection.query.isEmpty ? "No favorites" : "No matches")
@@ -466,7 +474,7 @@ struct TrayView: View {
                     }
                     // Clears only the cards the search and tab show, and never favorites.
                     let clearable = items.filter { !$0.isFavorite }
-                    if selection.filter != .favorites {
+                    if selection.filter != .favorites, selection.filter != .savedTrays {
                         Button("Clear") { remove(clearable) }
                             .disabled(clearable.isEmpty)
                             .help("Removes the shown cards except favorites")
@@ -569,11 +577,42 @@ struct TrayView: View {
         .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.06)))
     }
 
+    private func emptyGridMessage(_ text: String) -> some View {
+        Text(text)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity)
+            .frame(height: gridHeight(count: 1))
+    }
+
+    @ViewBuilder private var savedTraysGrid: some View {
+        if savedTrays.trays.isEmpty {
+            emptyGridMessage("No saved trays · Save one from the temporary tray")
+        } else {
+            ScrollView(.vertical) {
+                LazyVGrid(
+                    columns: Array(repeating: GridItem(.fixed(selection.tileSize.cardWidth), spacing: Self.spacing), count: Self.columns),
+                    spacing: Self.spacing
+                ) {
+                    ForEach(savedTrays.trays) { tray in
+                        SavedTrayCard(tray: tray, size: selection.tileSize,
+                                      onOpen: { onOpenSavedTray(tray) },
+                                      onDelete: { withAnimation { savedTrays.delete(tray) } })
+                    }
+                }
+                .padding(Self.padding)
+            }
+            .frame(height: gridHeight(count: savedTrays.trays.count))
+        }
+    }
+
     private var kindPicker: some View {
         Picker("Type", selection: $selection.filter) {
             ForEach(selection.filters, id: \.self) { filter in
                 if filter == .favorites {
                     Label(filter.label, systemImage: "star.fill").tag(filter)
+                } else if filter == .savedTrays {
+                    Label(filter.label, systemImage: "tray.2.fill").tag(filter)
                 } else {
                     Text(filter.label).tag(filter)
                 }
@@ -748,6 +787,108 @@ struct TrayView: View {
         }
         let actual = service.status == .enabled
         if footer.launchAtLogin != actual { footer.launchAtLogin = actual }
+    }
+}
+
+/// A saved temporary tray: up to four of its items, its date, and Open and Delete. Double-click opens it.
+private struct SavedTrayCard: View {
+    let tray: SavedTray
+    let size: TileSize
+    let onOpen: () -> Void
+    let onDelete: () -> Void
+
+    var body: some View {
+        let tint = Color.orange
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "tray.full.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text("Tray")
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                Text("\(tray.items.count)")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(tint)
+                    .padding(.horizontal, 5)
+                    .background(Capsule().fill(.white.opacity(0.9)))
+                Spacer(minLength: 0)
+                Button(action: onDelete) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 18, height: 18)
+                        .background(Circle().fill(.black.opacity(0.18)))
+                }
+                .buttonStyle(.plain)
+                .help("Delete Saved Tray")
+            }
+            .padding(.horizontal, 8)
+            .frame(height: size.headerHeight)
+            .background(
+                ZStack {
+                    LinearGradient(colors: [.orange, .pink.opacity(0.85)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    LinearGradient(colors: [.white.opacity(0.25), .clear], startPoint: .top, endPoint: .center)
+                }
+            )
+            mosaic
+                .frame(height: size.previewHeight)
+                .padding(.horizontal, 8)
+                .padding(.top, 8)
+            HStack(spacing: 4) {
+                Text(tray.date.formatted(.dateTime.month(.abbreviated).day().hour().minute()))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Button("Open", action: onOpen)
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 10, weight: .semibold))
+                    .help("Open in the temporary tray")
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+        }
+        .frame(width: size.cardWidth, height: size.cardHeight, alignment: .top)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(0.05))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(LinearGradient(colors: [tint.opacity(0.14), tint.opacity(0.03)], startPoint: .top, endPoint: .bottom)))
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2, perform: onOpen)
+        .contextMenu {
+            Button("Open", action: onOpen)
+            Button("Delete", action: onDelete)
+        }
+    }
+
+    /// Up to four items in a 2×2 grid.
+    private var mosaic: some View {
+        GeometryReader { geo in
+            let side = min((geo.size.width - 6) / 2, (geo.size.height - 6) / 2)
+            let shown = Array(tray.items.prefix(4))
+            VStack(spacing: 6) {
+                ForEach(0..<2, id: \.self) { row in
+                    HStack(spacing: 6) {
+                        ForEach(0..<2, id: \.self) { column in
+                            let index = row * 2 + column
+                            if index < shown.count {
+                                TempTile(item: shown[index], side: side)
+                            } else {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(Color.secondary.opacity(0.25), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                                    .frame(width: side, height: side)
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
 }
 

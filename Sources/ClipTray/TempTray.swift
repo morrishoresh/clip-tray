@@ -1,29 +1,61 @@
 import AppKit
 import SwiftUI
 
-/// Items of the temporary tray: kept only while it is open, never saved, and never shown in the main tray.
+/// Items of the temporary tray: kept only while it is open, unless saved, and never shown in the main tray.
 final class TempTrayStore: ObservableObject {
     @Published private(set) var items: [ClipItem] = []
+    /// The saved tray this one was saved as or opened from; Save updates it.
+    @Published private(set) var savedID: UUID?
+    /// Changed since it was last saved or opened.
+    @Published private(set) var hasChanges = false
 
     /// Adds `item` at the front; content already in the tray moves to the front instead.
     func add(_ item: ClipItem) {
         items.removeAll { $0.fingerprint == item.fingerprint }
         items.insert(item, at: 0)
+        hasChanges = true
     }
 
     func remove(_ item: ClipItem) {
         items.removeAll { $0.id == item.id }
+        hasChanges = true
     }
 
     func removeAll() {
         items = []
+        hasChanges = true
+    }
+
+    /// Replaces the contents with a saved tray's.
+    func load(_ tray: SavedTray) {
+        items = tray.items
+        savedID = tray.id
+        hasChanges = false
+    }
+
+    func markSaved(as id: UUID) {
+        savedID = id
+        hasChanges = false
+    }
+
+    /// The saved tray it came from was deleted; saving makes a new one.
+    func forgetSaved() {
+        savedID = nil
+        hasChanges = !items.isEmpty
+    }
+
+    /// Empty and not linked to a saved tray, as when first opened.
+    func reset() {
+        items = []
+        savedID = nil
+        hasChanges = false
     }
 }
 
 /// Floating panel for the temporary tray. Its header moves it; dragging anywhere else drags all its items.
 /// ⌘V adds the clipboard's content. Drops from other apps, and cards dragged from the main tray, are added.
 final class TempTrayPanel: NSPanel {
-    static let size = NSSize(width: 300, height: 236)
+    static let size = NSSize(width: 340, height: 236)
     static let headerHeight: CGFloat = 36
 
     /// Called once the pointer moves a few points after a mouse-down below the header.
@@ -182,6 +214,9 @@ final class TempTrayState: ObservableObject {
 struct TempTrayView: View {
     @ObservedObject var store: TempTrayStore
     @ObservedObject var state: TempTrayState
+    let onSave: () -> Void
+    /// Deletes the saved tray this one was opened from or saved as, and closes it.
+    let onDeleteSaved: () -> Void
     let onClose: () -> Void
 
     /// Frames of the header's buttons in the hosting view, so a mouse-down there is not taken as a move or drag.
@@ -201,10 +236,25 @@ struct TempTrayView: View {
                     LazyVGrid(columns: Array(repeating: GridItem(.fixed(Self.tile), spacing: 8), count: Self.columns), spacing: 8) {
                         ForEach(store.items) { item in
                             TempTile(item: item, side: Self.tile)
+                                .overlay(alignment: .topTrailing) {
+                                    Button { store.remove(item) } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 7, weight: .heavy))
+                                            .foregroundStyle(.white)
+                                            .frame(width: 15, height: 15)
+                                            .background(Circle().fill(Color.black.opacity(0.55)))
+                                            .overlay(Circle().strokeBorder(Color.white.opacity(0.7), lineWidth: 0.5))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("Remove")
+                                    .reportFrame()
+                                    .offset(x: 4, y: -4)
+                                }
                                 .contextMenu { Button("Remove") { store.remove(item) } }
                         }
                     }
                     .padding(10)
+                    .padding(.top, 2)
                 }
                 Text("Drag to drop all \(store.items.count) · copies land here while open")
                     .font(.caption2)
@@ -230,6 +280,8 @@ struct TempTrayView: View {
                     LinearGradient(colors: [.orange, .pink], startPoint: .topLeading, endPoint: .bottomTrailing)))
             Text("Temporary Tray")
                 .font(.system(size: 12, weight: .semibold))
+                .lineLimit(1)
+                .fixedSize()
             if !store.items.isEmpty {
                 Text("\(store.items.count)")
                     .font(.system(size: 10, weight: .bold))
@@ -242,9 +294,44 @@ struct TempTrayView: View {
             if !store.items.isEmpty {
                 Button("Clear") { store.removeAll() }
                     .buttonStyle(.plain)
+                    .fixedSize()
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .reportFrame()
+            }
+            if store.hasChanges, !store.items.isEmpty {
+                Button(action: onSave) {
+                    Label(store.savedID == nil ? "Save" : "Update", systemImage: "square.and.arrow.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(LinearGradient(colors: [.orange, .pink],
+                                                                   startPoint: .leading, endPoint: .trailing)))
+                }
+                .buttonStyle(.plain)
+                .help(store.savedID == nil ? "Save as a tray in the main tray's Saved tab" : "Save the changes to the saved tray")
+                .reportFrame()
+            } else if store.savedID != nil {
+                Label("Saved", systemImage: "checkmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            if store.savedID != nil {
+                Button(action: onDeleteSaved) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20, height: 20)
+                        .background(Circle().fill(Color.primary.opacity(0.08)))
+                }
+                .buttonStyle(.plain)
+                .help("Delete Saved Tray")
+                .reportFrame()
             }
             Button(action: onClose) {
                 Image(systemName: "xmark")
@@ -268,7 +355,7 @@ struct TempTrayView: View {
             Text("Drop files, drag cards, or ⌘V")
                 .font(.callout)
                 .foregroundStyle(.secondary)
-            Text("While this tray is open, copies land here, not in the main tray. Closing it empties it.")
+            Text("While this tray is open, copies land here, not in the main tray. Closing it empties it; Save keeps it in the main tray's Saved tab.")
                 .font(.caption)
                 .foregroundStyle(.tertiary)
                 .multilineTextAlignment(.center)
@@ -284,7 +371,7 @@ struct TempTrayView: View {
 }
 
 /// One item: its thumbnail, or the start of its text, with a type-colored edge.
-private struct TempTile: View {
+struct TempTile: View {
     @ObservedObject var item: ClipItem
     let side: CGFloat
 
