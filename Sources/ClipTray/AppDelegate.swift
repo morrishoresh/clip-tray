@@ -28,7 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem.button {
-            button.image = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: "ClipTray")
+            button.image = MenuBarIcon.make()
             button.action = #selector(toggleTray(_:))
             button.target = self
         }

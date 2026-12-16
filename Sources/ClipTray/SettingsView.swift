@@ -35,14 +35,6 @@ struct SettingsView: View {
                 }
                 .padding(.leading, Self.indent)
                 Divider().padding(.leading, Self.indent)
-                row("Favorites in Other Tabs", symbol: "star.fill", color: .yellow,
-                    detail: selection.showsFavoritesInOtherTabs ? "Also in All and the type tabs" : "Only in Favorites") {
-                    Toggle("", isOn: $selection.showsFavoritesInOtherTabs)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.mini)
-                }
-                Divider().padding(.leading, Self.indent)
                 row("Tile Size", symbol: "square.grid.2x2.fill", color: .purple, detail: selection.tileSize.label) {
                     HStack(spacing: 4) {
                         ForEach(Array(TileSize.allCases.enumerated()), id: \.element) { index, size in

@@ -234,6 +234,19 @@ extension ClipItem.Kind {
     }
 }
 
+extension ClipItem.Kind {
+    /// Singular name, shown in a card's header bar.
+    var label: String {
+        switch self {
+        case .text: return "Text"
+        case .url: return "Link"
+        case .image: return "Image"
+        case .files: return "File"
+        case .other: return "Other"
+        }
+    }
+}
+
 /// White type symbol on a disc of the type's color.
 private struct KindBadge: View {
     let kind: ClipItem.Kind
@@ -302,9 +315,11 @@ enum TileSize: String, CaseIterable {
     }
 
     var cardWidth: CGFloat { (150 * scale).rounded() }
-    var cardHeight: CGFloat { (156 * scale).rounded() }
-    /// The card's height less its title, detail line, spacing and padding.
-    var previewHeight: CGFloat { cardHeight - 60 }
+    var cardHeight: CGFloat { (168 * scale).rounded() }
+    /// Height of the card's header bar.
+    var headerHeight: CGFloat { 34 }
+    /// The card's height less its header bar, detail line, spacing and padding.
+    var previewHeight: CGFloat { cardHeight - headerHeight - 38 }
     var textSize: CGFloat { (13 * scale).rounded() }
 }
 
@@ -480,6 +495,7 @@ struct TrayView: View {
             HStack {
                 kindPicker
                 Spacer()
+                hideFavoritesToggle
                 frequentToggle
                 groupToggle
             }
@@ -577,24 +593,40 @@ struct TrayView: View {
         .help("Show one type or the favorites (⌘1–⌘\(selection.filters.count)); most used types come first")
     }
 
-    private var frequentToggle: some View {
-        Toggle("Frequent", isOn: Binding(get: { selection.sort == .mostPasted },
-                                         set: { selection.sort = $0 ? .mostPasted : .recent }))
+    private var hideFavoritesToggle: some View {
+        Toggle(isOn: Binding(get: { !selection.showsFavoritesInOtherTabs },
+                             set: { selection.showsFavoritesInOtherTabs = !$0 })) {
+            Image(systemName: selection.showsFavoritesInOtherTabs ? "star" : "star.slash")
+        }
             .toggleStyle(.button)
             .controlSize(.small)
             .font(.caption)
             .fixedSize()
-            .help("Most pasted first; pastes from the tray and drops into apps count. Off: most recently copied first")
+            .trayTooltip("Hide Favorites: show favorites only in the Favorites tab, not in All and the type tabs")
+    }
+
+    private var frequentToggle: some View {
+        Toggle(isOn: Binding(get: { selection.sort == .mostPasted },
+                             set: { selection.sort = $0 ? .mostPasted : .recent })) {
+            Image(systemName: "flame")
+        }
+            .toggleStyle(.button)
+            .controlSize(.small)
+            .font(.caption)
+            .fixedSize()
+            .trayTooltip("Frequent: most pasted first; pastes from the tray and drops into apps count. Off: most recently copied first")
     }
 
     private var groupToggle: some View {
-        Toggle("Group by App", isOn: Binding(get: { selection.grouping == .app },
-                                             set: { selection.grouping = $0 ? .app : .none }))
+        Toggle(isOn: Binding(get: { selection.grouping == .app },
+                             set: { selection.grouping = $0 ? .app : .none })) {
+            Image(systemName: "square.stack.3d.up")
+        }
             .toggleStyle(.button)
             .controlSize(.small)
             .font(.caption)
             .fixedSize()
-            .help("Cards of one app together, most used app first")
+            .trayTooltip("Group by App: cards of one app together, most used app first")
     }
 
     private func card(_ item: ClipItem, index: Int) -> some View {
@@ -725,25 +757,15 @@ private struct ClipCard: View {
     let onFavorite: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 4) {
-                if let icon = item.sourceIcon {
-                    Image(nsImage: icon).resizable().frame(width: 14, height: 14)
-                }
-                Text(item.title)
-                    .font(.system(size: 11, weight: .semibold))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-            // Keeps the title clear of the delete button.
-            .padding(.trailing, 12)
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            VStack(alignment: .leading, spacing: 6) {
             preview
                 .frame(width: size.cardWidth - 16, height: size.previewHeight)
                 .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color(nsColor: .textBackgroundColor)))
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .shadow(color: .black.opacity(0.18), radius: 1.5, y: 1)
             HStack(spacing: 4) {
-                KindBadge(kind: item.kind, side: 14)
                 Text(item.detail)
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
@@ -771,36 +793,84 @@ private struct ClipCard: View {
                         .background(Capsule().fill(Color.accentColor))
                 }
             }
+            }
+            .padding(8)
         }
-        .padding(8)
         .frame(width: size.cardWidth, height: size.cardHeight, alignment: .top)
         .background(background)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        // The selected card rises off the tray, as in app-tray: a light rim, a spreading shadow and a small lift.
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.accentColor, lineWidth: selected ? 2 : 0)
+                .strokeBorder(Color.white.opacity(selected ? 0.35 : 0), lineWidth: 1)
         )
-        // The selected card lifts off the tray.
-        .shadow(color: .black.opacity(selected ? 0.3 : 0.12), radius: selected ? 6 : 2, y: selected ? 3 : 1)
+        .shadow(color: .black.opacity(selected ? 0.35 : 0.12), radius: selected ? 8 : 2, y: selected ? 5 : 1)
         .scaleEffect(selected ? 1.03 : 1)
-        .animation(.spring(response: 0.25, dampingFraction: 0.7), value: selected)
-        .overlay(alignment: .topTrailing) {
+        .offset(y: selected ? -3 : 0)
+        .animation(.spring(response: 0.25, dampingFraction: 0.65), value: selected)
+        .contentShape(Rectangle())
+        .help(item.sourceName.map { "Copied from \($0)" } ?? "")
+    }
+
+    private var tint: Color { markNumber != nil ? .accentColor : item.kind.color }
+
+    /// Full-width bar in the type's color: source app icon, type name, and the title when it says more.
+    private var header: some View {
+        HStack(spacing: 7) {
+            Group {
+                if let icon = item.sourceIcon {
+                    Image(nsImage: icon).resizable()
+                } else {
+                    KindBadge(kind: item.kind, side: 22)
+                }
+            }
+            .frame(width: 22, height: 22)
+            .shadow(color: .black.opacity(0.3), radius: 1.5, y: 1)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(item.kind.label)
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                if item.title != item.kind.label {
+                    Text(item.title)
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .truncationMode(.middle)
+                }
+            }
+            .lineLimit(1)
+            .shadow(color: .black.opacity(0.2), radius: 0.5, y: 0.5)
+            Spacer(minLength: 0)
             Button(action: onDelete) {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                Image(systemName: "xmark")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 16, height: 16)
+                    .background(Circle().fill(.black.opacity(0.18)))
             }
             .buttonStyle(.plain)
             .help("Delete")
-            .padding(5)
         }
-        .contentShape(Rectangle())
-        .help(item.sourceName.map { "Copied from \($0)" } ?? "")
+        .padding(.horizontal, 8)
+        .frame(height: size.headerHeight)
+        .background(
+            ZStack(alignment: .trailing) {
+                LinearGradient(colors: [tint.opacity(0.95), tint.opacity(0.7)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                // Large faint type symbol bleeding off the right edge.
+                Image(systemName: item.kind.symbol)
+                    .font(.system(size: 34, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.13))
+                    .rotationEffect(.degrees(-12))
+                    .offset(x: 10)
+                LinearGradient(colors: [.white.opacity(0.25), .clear], startPoint: .top, endPoint: .center)
+            }
+            .clipped()
+        )
+        .overlay(alignment: .bottom) { Rectangle().fill(.black.opacity(0.12)).frame(height: 0.5) }
     }
 
     /// Tinted with the type's color, or the accent color when marked, with a light top edge.
     private var background: some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        let tint = markNumber != nil ? Color.accentColor : item.kind.color
         return shape
             .fill(Color.primary.opacity(selected ? 0.1 : 0.05))
             .overlay(shape.fill(LinearGradient(colors: [tint.opacity(markNumber != nil ? 0.3 : 0.16), tint.opacity(markNumber != nil ? 0.2 : 0.04)],
@@ -924,6 +994,54 @@ private struct PointerTracker: NSViewRepresentable {
         override func mouseExited(with event: NSEvent) { moved?(nil) }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
+}
+
+/// Tooltip bubble above the view after the pointer rests on it.
+/// Used instead of .help, which does not show in the non-activating tray panel.
+private final class TooltipState: ObservableObject {
+    var hovered = false
+    @Published var shown = false
+}
+
+private struct TrayTooltip: ViewModifier {
+    let text: String
+    @StateObject private var state = TooltipState()
+
+    func body(content: Content) -> some View {
+        content
+            .background(PointerTracker { point in
+                let inside = point != nil
+                guard inside != state.hovered else { return }
+                state.hovered = inside
+                if inside {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [state] in if state.hovered { withAnimation(.easeOut(duration: 0.12)) { state.shown = true } } }
+                } else {
+                    withAnimation(.easeOut(duration: 0.12)) { state.shown = false }
+                }
+            })
+            .overlay(alignment: .topTrailing) {
+                if state.shown {
+                    Text(text)
+                        .font(.system(size: 11))
+                        .multilineTextAlignment(.leading)
+                        .frame(width: 220, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.regularMaterial))
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.primary.opacity(0.15), lineWidth: 0.5))
+                        .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
+                        .alignmentGuide(.top) { $0[.bottom] + 4 }
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
+            .zIndex(state.shown ? 1 : 0)
+    }
+}
+
+private extension View {
+    func trayTooltip(_ text: String) -> some View { modifier(TrayTooltip(text: text)) }
 }
 
 /// Pointer over the header's buttons or drag strip, and whether the tray is being dragged.
