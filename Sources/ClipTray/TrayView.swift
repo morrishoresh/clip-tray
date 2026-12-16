@@ -348,6 +348,7 @@ struct TrayView: View {
     /// Puts the tray back under the status item after it was dragged elsewhere.
     let onResetPosition: () -> Void
     let onClose: () -> Void
+    let onQuit: () -> Void
 
     @StateObject private var footer = FooterState()
     @StateObject private var scroller = TrayScroller()
@@ -473,7 +474,7 @@ struct TrayView: View {
                             .help("Removes the shown cards except favorites")
                     }
                 }
-                Button("Quit") { NSApp.terminate(nil) }
+                Button("Quit", action: onQuit)
             }
             .font(.caption)
             .padding(.horizontal, 12)

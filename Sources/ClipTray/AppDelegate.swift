@@ -68,7 +68,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
             rootView: TrayView(store: store, selection: selection, usage: usage, shortcut: shortcut, position: position,
                              onPaste: { [weak self] in self?.paste($0) },
                              onResetPosition: { [weak self] in self?.panel?.resetPosition() },
-                             onClose: { [weak self] in self?.closeTray() }),
+                             onClose: { [weak self] in self?.closeTray() },
+                             onQuit: { [weak self] in self?.quitFromTray() }),
             anchor: sender,
             position: position
         )
@@ -92,6 +93,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             self?.handleKey(event) == true ? nil : event
         }
+    }
+
+    /// Quitting while the tray is open can leave the auto-hidden Dock unable to slide in, so the tray closes first.
+    private func quitFromTray() {
+        closeTray()
+        // Gives the tray's closing time to reach the system before exiting.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { NSApp.terminate(nil) }
     }
 
     private func closeTray() {
