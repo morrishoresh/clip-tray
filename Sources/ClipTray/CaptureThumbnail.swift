@@ -28,6 +28,8 @@ final class CaptureThumbnail: NSObject, NSDraggingSource {
 
     private var panel: NSPanel?
     private var item: ClipItem?
+    /// The capture being dragged, for a drop in the temporary tray.
+    var draggedItem: ClipItem? { isDragging ? item : nil }
     private var hideTimer: Timer?
     private var isHovered = false
     private var isDragging = false
@@ -143,7 +145,8 @@ final class CaptureThumbnail: NSObject, NSDraggingSource {
     // MARK: - NSDraggingSource
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        context == .outsideApplication ? .copy : []
+        // Inside the app, only the temporary tray takes it.
+        .copy
     }
 
     func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {

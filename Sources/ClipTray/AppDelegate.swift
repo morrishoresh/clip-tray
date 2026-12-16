@@ -9,6 +9,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
     private var panel: TrayPanel?
     private let position = PanelPosition()
     private var keyMonitor: Any?
+    private let tempStore = TempTrayStore()
+    private let tempState = TempTrayState()
+    private var tempPanel: TempTrayPanel?
+    /// The current drag started in the temporary tray, so dropping it is not counted as a paste from the main tray.
+    private var isDraggingFromTempTray = false
+    /// Cards of the current drag from the main tray were dropped in the temporary tray, which is not a paste.
+    private var droppedInTempTray = false
     private let usage = UsageStats()
     private let store: ClipboardStore
     private let selection: TraySelection
@@ -79,7 +86,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
                              onPaste: { [weak self] in self?.paste($0) },
                              onResetPosition: { [weak self] in self?.panel?.resetPosition() },
                              onClose: { [weak self] in self?.closeTray() },
-                             onQuit: { [weak self] in self?.quitFromTray() }),
+                             onQuit: { [weak self] in self?.quitFromTray() },
+                             onToggleTempTray: { [weak self] in self?.toggleTempTray() }),
             anchor: sender,
             position: position
         )
@@ -122,6 +130,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
     /// Arrow keys move the selection, Return pastes, Escape clears the search, then closes. Other keys go to the
     /// search field, as do ←/→ with a modifier.
     private func handleKey(_ event: NSEvent) -> Bool {
+        // Keys for the temporary tray are its own.
+        guard event.window === panel else { return false }
         // The settings popover is open: Escape closes it, other keys go to it.
         if selection.isShowingSettings {
             if event.keyCode == 53 { selection.isShowingSettings = false }
@@ -179,6 +189,85 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
 
     // MARK: - Drag
 
+    // MARK: - Temporary tray
+
+    private func toggleTempTray() {
+        if tempPanel != nil { closeTempTray() } else { openTempTray() }
+    }
+
+    private func openTempTray() {
+        let panel = TempTrayPanel(rootView: TempTrayView(store: tempStore, state: tempState,
+                                                         onClose: { [weak self] in self?.closeTempTray() }))
+        panel.onDragAll = { [weak self] view, event in self?.dragTempItems(from: view, event: event) }
+        panel.onPaste = { [weak self] in
+            guard let self, let item = ClipItem(pasteboard: .general, source: nil) else { return }
+            tempStore.add(item)
+        }
+        panel.acceptsSource = { [weak self] source in
+            guard let self else { return false }
+            // From other apps, and from the main tray or a capture thumbnail; not from itself.
+            if source == nil { return true }
+            return (source as AnyObject) === self ? !isDraggingFromTempTray : source is CaptureThumbnail
+        }
+        panel.onDrop = { [weak self] info in
+            guard let self else { return false }
+            if (info.draggingSource as AnyObject?) === self, !draggedItems.isEmpty {
+                draggedItems.forEach(tempStore.add)
+                droppedInTempTray = true
+                return true
+            }
+            if let thumbnail = info.draggingSource as? CaptureThumbnail, let item = thumbnail.draggedItem {
+                tempStore.add(item)
+                return true
+            }
+            guard let item = ClipItem(pasteboard: info.draggingPasteboard, source: nil) else { return false }
+            tempStore.add(item)
+            return true
+        }
+        panel.onDropTargeted = { [weak self] in self?.tempState.dropTargeted = $0 }
+        panel.place(nextTo: self.panel?.frame, below: statusItem.button)
+        panel.orderFrontRegardless()
+        tempPanel = panel
+        selection.isTempTrayOpen = true
+        store.copyTarget = { [weak self] in self?.tempStore.add($0) }
+    }
+
+    /// Empties it; its items were never in the main tray.
+    private func closeTempTray() {
+        tempPanel?.orderOut(nil)
+        tempPanel = nil
+        tempStore.removeAll()
+        selection.isTempTrayOpen = false
+        store.copyTarget = nil
+    }
+
+    private func dragTempItems(from view: NSView, event: NSEvent) {
+        let items = tempStore.items
+        guard !items.isEmpty else { return }
+        let start = view.convert(event.locationInWindow, from: nil)
+        let frame = NSRect(x: start.x - 30, y: start.y - 30, width: 60, height: 60)
+        var draggingItems: [NSDraggingItem] = []
+        for item in items {
+            let image = item.thumbnail ?? NSImage(systemSymbolName: item.kind.symbol, accessibilityDescription: nil) ?? NSImage()
+            if let promise = PastedFilePromise(item: item) {
+                let draggingItem = NSDraggingItem(pasteboardWriter: promise)
+                draggingItem.setDraggingFrame(frame, contents: image)
+                draggingItems.append(draggingItem)
+                continue
+            }
+            for (i, pasteboardItem) in item.pasteboardItems(forDrag: true).enumerated() {
+                let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
+                draggingItem.setDraggingFrame(frame, contents: i == 0 ? image : nil)
+                draggingItems.append(draggingItem)
+            }
+        }
+        guard !draggingItems.isEmpty else { return }
+        isDraggingFromTempTray = true
+        let session = view.beginDraggingSession(with: draggingItems, event: event, source: self)
+        session.draggingFormation = draggingItems.count > 1 ? .pile : .none
+        session.animatesToStartingPositionsOnCancelOrFail = true
+    }
+
     private func drag(from card: CardAnchorView, event: NSEvent) -> Bool {
         guard let dragged = store.items.first(where: { $0.id == card.itemID }) else { return false }
         let items = selection.group(for: dragged, in: store.items)
@@ -209,10 +298,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        context == .outsideApplication ? .copy : []
+        // Inside the app, only the temporary tray takes drops; the main tray refuses its own cards.
+        .copy
     }
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        if isDraggingFromTempTray || droppedInTempTray {
+            isDraggingFromTempTray = false
+            droppedInTempTray = false
+            draggedItems = []
+            return
+        }
         if !operation.isEmpty {
             usage.record(draggedItems)
             store.recordPaste(draggedItems)

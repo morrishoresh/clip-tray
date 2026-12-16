@@ -49,8 +49,15 @@ final class ClipboardStore: ObservableObject {
             return
         }
         emptyPolls = 0
-        add(from: pasteboard)
+        if let copyTarget {
+            if let item = ClipItem(pasteboard: pasteboard, source: NSWorkspace.shared.frontmostApplication) { copyTarget(item) }
+        } else {
+            add(from: pasteboard)
+        }
     }
+
+    /// While set, new copies and screen captures go here instead of the history (the temporary tray).
+    var copyTarget: ((ClipItem) -> Void)?
 
     /// Polls in a row that found the changed clipboard still empty.
     private var emptyPolls = 0
@@ -71,7 +78,7 @@ final class ClipboardStore: ObservableObject {
         pasteboard.setData(png, forType: .png)
         lastChangeCount = pasteboard.changeCount
         let item = ClipItem(screenCapture: pasteboard)
-        add(item)
+        if let copyTarget, let item { copyTarget(item) } else { add(item) }
         return item
     }
 

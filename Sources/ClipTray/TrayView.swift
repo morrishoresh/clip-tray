@@ -195,6 +195,8 @@ final class TraySelection: ObservableObject {
     @Published var isEditingCapacity = false
     /// The settings popover is open; AppDelegate's key monitor leaves keys to it, except Escape, which closes it.
     @Published var isShowingSettings = false
+    /// The temporary tray is open.
+    @Published var isTempTrayOpen = false
 
     func reset() {
         cancelPendingClear()
@@ -348,6 +350,7 @@ struct TrayView: View {
     let onResetPosition: () -> Void
     let onClose: () -> Void
     let onQuit: () -> Void
+    let onToggleTempTray: () -> Void
 
     @StateObject private var footer = FooterState()
     @StateObject private var scroller = TrayScroller()
@@ -491,6 +494,7 @@ struct TrayView: View {
             HStack {
                 kindPicker
                 Spacer()
+                tempTrayToggle
                 hideFavoritesToggle
                 frequentToggle
                 groupToggle
@@ -581,6 +585,17 @@ struct TrayView: View {
         .font(.caption)
         .fixedSize()
         .help("Show one type or the favorites (⌘1–⌘\(selection.filters.count)); most used types come first")
+    }
+
+    private var tempTrayToggle: some View {
+        Toggle(isOn: Binding(get: { selection.isTempTrayOpen }, set: { _ in onToggleTempTray() })) {
+            Image(systemName: "tray.and.arrow.down")
+        }
+        .toggleStyle(.button)
+        .controlSize(.small)
+        .font(.caption)
+        .fixedSize()
+        .trayTooltip("Temporary Tray: a separate tray for collecting items; copies go there while it is open")
     }
 
     private var hideFavoritesToggle: some View {

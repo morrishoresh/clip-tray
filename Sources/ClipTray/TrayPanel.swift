@@ -321,7 +321,7 @@ private final class DropHostingView<Content: View>: NSHostingView<Content> {
 }
 
 /// The system glass material (macOS 26+), falling back to the popover material on older systems.
-private struct GlassBackground: NSViewRepresentable {
+struct GlassBackground: NSViewRepresentable {
     let cornerRadius: CGFloat
 
     func makeNSView(context: Context) -> NSView {
