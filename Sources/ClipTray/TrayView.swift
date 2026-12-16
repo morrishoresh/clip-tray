@@ -469,7 +469,7 @@ struct TrayView: View {
                     // Clears only the cards the search and tab show, and never favorites.
                     let clearable = items.filter { !$0.isFavorite }
                     if selection.filter != .favorites {
-                        Button(items.count == store.items.count ? "Clear" : "Clear \(clearable.count) Shown") { remove(clearable) }
+                        Button("Clear") { remove(clearable) }
                             .disabled(clearable.isEmpty)
                             .help("Removes the shown cards except favorites")
                     }

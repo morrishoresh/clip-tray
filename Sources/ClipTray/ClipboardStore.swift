@@ -49,11 +49,15 @@ final class ClipboardStore: ObservableObject {
     }
 
     /// Puts a screen-area capture on the clipboard and records it, credited to Screen Capture.
-    func addScreenCapture(_ png: Data) {
+    /// Returns the recorded item, for the capture thumbnail.
+    @discardableResult
+    func addScreenCapture(_ png: Data) -> ClipItem? {
         pasteboard.clearContents()
         pasteboard.setData(png, forType: .png)
         lastChangeCount = pasteboard.changeCount
-        add(ClipItem(screenCapture: pasteboard))
+        let item = ClipItem(screenCapture: pasteboard)
+        add(item)
+        return item
     }
 
     @discardableResult

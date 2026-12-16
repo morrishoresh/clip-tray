@@ -12,6 +12,12 @@ struct SettingsView: View {
     let onCustomCapacity: () -> Void
     /// Closes the popover and records a new shortcut in the footer.
     let onChangeShortcut: () -> Void
+    /// Mirrors `CaptureThumbnail.lifetime`, so the chips update when one is picked.
+    @StateObject private var thumbnailSetting = ThumbnailSetting()
+    private var lifetime: TimeInterval {
+        get { thumbnailSetting.lifetime }
+        nonmutating set { thumbnailSetting.lifetime = newValue }
+    }
 
     var body: some View {
         VStack(spacing: 10) {
@@ -45,6 +51,21 @@ struct SettingsView: View {
                         }
                     }
                 }
+            }
+            card {
+                row("Capture Thumbnail", symbol: "photo.on.rectangle.angled", color: .teal,
+                    detail: lifetime == 0 ? "Off" : "Shown after a ⌘⌘ capture; drag it into an app") {
+                    EmptyView()
+                }
+                HStack(spacing: 4) {
+                    ForEach(CaptureThumbnail.lifetimeChoices, id: \.self) { seconds in
+                        Chip(title: seconds == 0 ? "Off" : "\(Int(seconds)) s", selected: lifetime == seconds) {
+                            lifetime = seconds
+                            CaptureThumbnail.lifetime = seconds
+                        }
+                    }
+                }
+                .padding(.leading, Self.indent)
             }
             card {
                 row("Open Tray", symbol: "keyboard", color: .gray,
@@ -188,4 +209,8 @@ private struct PressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
     }
+}
+
+private final class ThumbnailSetting: ObservableObject {
+    @Published var lifetime = CaptureThumbnail.lifetime
 }

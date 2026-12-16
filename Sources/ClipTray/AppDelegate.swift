@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
     private let store: ClipboardStore
     private let selection: TraySelection
     private let areaCapture = AreaCapture()
+    private let captureThumbnail = CaptureThumbnail()
     private var shortcut: TrayShortcut!
     private var shortcutObserver: AnyCancellable?
     /// Items of the current drag out of the tray, counted in UsageStats if dropped.
@@ -42,7 +43,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
         enableLaunchAtLoginOnFirstRun()
         // The area-capture shortcut needs Accessibility to see keys in other apps; ask up front.
         _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
-        areaCapture.onCapture = { [weak self] png in self?.store.addScreenCapture(png) }
+        areaCapture.onCapture = { [weak self] png in
+            guard let self, let item = store.addScreenCapture(png), let image = NSImage(data: png) else { return }
+            captureThumbnail.show(item, image: image)
+        }
+        captureThumbnail.onDropped = { [weak self] item in
+            self?.usage.record([item])
+            self?.store.recordPaste([item])
+        }
         areaCapture.start()
     }
 
