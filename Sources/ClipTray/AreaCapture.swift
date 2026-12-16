@@ -1,27 +1,32 @@
 import AppKit
 
-/// Screen-area capture shortcut: tap ⌘ twice and keep it held on the second press, then drag to mark an area.
-/// Releasing the mouse captures the area as PNG and hands it to `onCapture`, which puts it on the clipboard.
-/// Releasing ⌘ or pressing any key before that cancels.
+/// Screen-area capture shortcut: tap the modifier (⌘ or ⌥) twice and keep it held on the second press, then drag to
+/// mark an area. Releasing the mouse captures the area as PNG and hands it to `onCapture`.
+/// Releasing the modifier or pressing any key before that cancels.
 ///
-/// After ⌘⌘ nothing is shown: invisible overlays only catch the mouse, so the press and drag
+/// After the second press nothing is shown: invisible overlays only catch the mouse, so the press and drag
 /// don't reach the app underneath. The cursor and selection rectangle appear once the mouse is pressed.
 ///
 /// Watching keys in other apps needs Accessibility; the capture itself needs Screen Recording.
 final class AreaCapture {
-    /// Longest ⌘ press that counts as a tap, and longest pause between the tap and the second press.
+    /// Longest press of the modifier that counts as a tap, and longest pause between the tap and the second press.
     private static let tapInterval: TimeInterval = 0.35
-    private static let otherModifiers: NSEvent.ModifierFlags = [.shift, .option, .control, .function]
+    private static let modifiers: NSEvent.ModifierFlags = [.command, .shift, .option, .control, .function]
 
     /// Called on the main thread with the PNG data of a captured area.
     var onCapture: ((Data) -> Void)?
 
+    /// The modifier tapped twice.
+    private let modifier: NSEvent.ModifierFlags
+    /// Modifiers that must be up when the modifier is pressed.
+    private let otherModifiers: NSEvent.ModifierFlags
+
     private var monitors: [Any] = []
-    private var commandIsDown = false
-    private var commandDownAt = Date.distantPast
-    /// Nothing else was pressed or clicked since ⌘ went down.
+    private var modifierIsDown = false
+    private var modifierDownAt = Date.distantPast
+    /// Nothing else was pressed or clicked since the modifier went down.
     private var pressIsClean = false
-    /// End of the last clean ⌘ tap.
+    /// End of the last clean tap of the modifier.
     private var tapEndedAt: Date?
 
     private var overlays: [NSPanel] = []
@@ -31,10 +36,16 @@ final class AreaCapture {
     /// Mouse location during the drag, in global screen coordinates.
     private(set) var pointer: NSPoint?
 
-    /// ⌘⌘ is held and no area is being marked yet.
+    /// The modifier is held after its double tap (e.g. ⌘⌘) and no area is being marked yet.
     var isArmed: Bool { !overlays.isEmpty && dragStart == nil }
 
-    /// Ends ⌘⌘ without capturing, e.g. after ⌘⌘V.
+    /// `modifier` is the one tapped twice, e.g. `.command` for ⌘⌘.
+    init(modifier: NSEvent.ModifierFlags) {
+        self.modifier = modifier
+        otherModifiers = Self.modifiers.subtracting(modifier)
+    }
+
+    /// Ends the double tap without capturing, e.g. after ⌘⌘V.
     func disarm() {
         tapEndedAt = nil
         cancel()
@@ -65,14 +76,14 @@ final class AreaCapture {
         switch event.type {
         case .flagsChanged:
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            let down = flags.contains(.command)
-            guard down != commandIsDown else {
-                // Another modifier changed while ⌘ is held, e.g. ⌘⇧.
+            let down = flags.contains(modifier)
+            guard down != modifierIsDown else {
+                // Another modifier changed while this one is held, e.g. ⌘⇧.
                 pressIsClean = false
                 return
             }
-            commandIsDown = down
-            down ? commandPressed(alone: flags.isDisjoint(with: Self.otherModifiers)) : commandReleased()
+            modifierIsDown = down
+            down ? modifierPressed(alone: flags.isDisjoint(with: otherModifiers)) : modifierReleased()
         case .keyDown, .leftMouseDown, .rightMouseDown:
             // Overlay clicks are its own drag, not an interruption.
             if event.type == .leftMouseDown, overlays.contains(where: { $0 === event.window }) { return }
@@ -84,7 +95,7 @@ final class AreaCapture {
         }
     }
 
-    private func commandPressed(alone: Bool) {
+    private func modifierPressed(alone: Bool) {
         let now = Date()
         if alone, let tapEndedAt, now.timeIntervalSince(tapEndedAt) < Self.tapInterval {
             self.tapEndedAt = nil
@@ -92,13 +103,13 @@ final class AreaCapture {
             begin()
             return
         }
-        commandDownAt = now
+        modifierDownAt = now
         pressIsClean = alone
     }
 
-    private func commandReleased() {
+    private func modifierReleased() {
         let now = Date()
-        tapEndedAt = pressIsClean && now.timeIntervalSince(commandDownAt) < Self.tapInterval ? now : nil
+        tapEndedAt = pressIsClean && now.timeIntervalSince(modifierDownAt) < Self.tapInterval ? now : nil
         pressIsClean = false
         cancel()
     }
@@ -136,7 +147,7 @@ final class AreaCapture {
     }
 
     fileprivate func dragBegan() {
-        // Asked here rather than on ⌘⌘, so other uses of ⌘⌘ (e.g. Siri) never bring up the prompt.
+        // Asked here rather than on the double tap, so other uses of ⌘⌘ (e.g. Siri) never bring up the prompt.
         guard CGPreflightScreenCaptureAccess() else {
             cancel()
             CGRequestScreenCaptureAccess()

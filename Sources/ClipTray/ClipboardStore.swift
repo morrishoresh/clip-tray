@@ -76,6 +76,18 @@ final class ClipboardStore: ObservableObject {
     func addScreenCapture(_ png: Data) -> ClipItem? {
         pasteboard.clearContents()
         pasteboard.setData(png, forType: .png)
+        return recordScreenCapture()
+    }
+
+    /// Puts the text read from a screen-area capture on the clipboard and records it, credited to Screen Capture.
+    func addScreenCaptureText(_ text: String) {
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        recordScreenCapture()
+    }
+
+    @discardableResult
+    private func recordScreenCapture() -> ClipItem? {
         lastChangeCount = pasteboard.changeCount
         let item = ClipItem(screenCapture: pasteboard)
         if let copyTarget, let item { copyTarget(item) } else { add(item) }

@@ -5,7 +5,7 @@ import Vision
 
 /// Text inside an item's documents and images, for search: PDF text (OCR for scanned pages), Word and other
 /// rich-text documents, any file whose bytes are text (whatever its extension), and OCR of images.
-/// Slow; run off the main thread.
+/// Also reads the text of ⌥⌥ captures. Slow; run off the main thread.
 enum ContentText {
     /// Bumped when extraction finds more than before, so ClipHistory's saved text is extracted again.
     static let version = 2
@@ -57,6 +57,12 @@ enum ContentText {
             break
         }
         return (fold(String(parts.joined(separator: "\n").prefix(maxLength))), complete)
+    }
+
+    /// OCR of the image in `imageData` (e.g. PNG), one line per line of text; "" if there is none.
+    static func recognizeText(in imageData: Data) -> String {
+        guard let source = CGImageSourceCreateWithData(imageData as CFData, nil), let image = cgImage(from: source) else { return "" }
+        return recognizeText(in: image)
     }
 
     /// Case- and diacritic-insensitive form that search compares with.

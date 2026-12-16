@@ -20,7 +20,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
     private let usage = UsageStats()
     private let store: ClipboardStore
     private let selection: TraySelection
-    private let areaCapture = AreaCapture()
+    /// ⌘⌘ copies the image of an area.
+    private let areaCapture = AreaCapture(modifier: .command)
+    /// ⌥⌥ copies the text in an area.
+    private let textCapture = AreaCapture(modifier: .option)
     private let captureThumbnail = CaptureThumbnail()
     private let plainTextPaste = PlainTextPaste()
     /// Items of the current drag out of the tray, counted in UsageStats if dropped.
@@ -56,6 +59,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
             self?.store.recordPaste([item])
         }
         areaCapture.start()
+        textCapture.onCapture = { [weak self] png in self?.copyText(in: png) }
+        textCapture.start()
         plainTextPaste.isArmed = { [weak self] in self?.areaCapture.isArmed ?? false }
         plainTextPaste.onPaste = { [weak self] in
             guard let self else { return }
@@ -73,6 +78,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
         guard !UserDefaults.standard.bool(forKey: key) else { return }
         UserDefaults.standard.set(true, forKey: key)
         try? SMAppService.mainApp.register()
+    }
+
+    /// Puts the text read from a ⌥⌥ capture on the clipboard; beeps when the area has no text.
+    private func copyText(in png: Data) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let text = ContentText.recognizeText(in: png)
+            DispatchQueue.main.async {
+                if text.isEmpty { NSSound.beep() } else { self?.store.addScreenCaptureText(text) }
+            }
+        }
     }
 
     // MARK: - Tray
