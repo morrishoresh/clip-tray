@@ -5,13 +5,10 @@ struct SettingsView: View {
     @ObservedObject var store: ClipboardStore
     @ObservedObject var selection: TraySelection
     @ObservedObject var usage: UsageStats
-    @ObservedObject var shortcut: TrayShortcut
     @Binding var launchAtLogin: Bool
     let setCapacity: (Int) -> Void
     /// Closes the popover and opens the custom history size field in the footer.
     let onCustomCapacity: () -> Void
-    /// Closes the popover and records a new shortcut in the footer.
-    let onChangeShortcut: () -> Void
     /// Mirrors `CaptureThumbnail.lifetime`, so the chips update when one is picked.
     @StateObject private var thumbnailSetting = ThumbnailSetting()
     private var lifetime: TimeInterval {
@@ -64,25 +61,6 @@ struct SettingsView: View {
                             CaptureThumbnail.lifetime = seconds
                         }
                     }
-                }
-                .padding(.leading, Self.indent)
-            }
-            card {
-                row("Open Tray", symbol: "keyboard", color: .gray,
-                    detail: shortcut.isRegistered ? "Shortcut from any app" : "Used by another app") {
-                    HStack(spacing: 3) {
-                        if !shortcut.isRegistered {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .symbolRenderingMode(.multicolor)
-                                .help("\(shortcut.combo.display) is used by another app")
-                        }
-                        ForEach(Array(shortcut.combo.parts.enumerated()), id: \.offset) { Keycap(label: $0.element) }
-                    }
-                }
-                HStack(spacing: 4) {
-                    Chip(title: "Change…", selected: false, action: onChangeShortcut)
-                    Chip(title: "Reset to \(TrayShortcut.Combo.standard.display)", selected: false) { shortcut.resetToStandard() }
-                        .disabled(shortcut.combo == .standard && shortcut.isRegistered)
                 }
                 .padding(.leading, Self.indent)
             }
@@ -183,24 +161,6 @@ private struct TileSizeButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
-    }
-}
-
-/// One key of a shortcut, drawn as a key cap.
-private struct Keycap: View {
-    let label: String
-
-    var body: some View {
-        Text(label)
-            .font(.system(size: 11, weight: .medium, design: .rounded))
-            .frame(minWidth: 20, minHeight: 20)
-            .padding(.horizontal, label.count > 1 ? 4 : 0)
-            .background(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(Color.primary.opacity(0.08))
-                    .shadow(color: .black.opacity(0.25), radius: 0, y: 1)
-            )
-            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.primary.opacity(0.15), lineWidth: 0.5))
     }
 }
 

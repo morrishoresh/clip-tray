@@ -36,10 +36,25 @@ final class ClipboardStore: ObservableObject {
     }
 
     private func poll() {
-        guard pasteboard.changeCount != lastChangeCount else { return }
-        lastChangeCount = pasteboard.changeCount
+        if pasteboard.changeCount != lastChangeCount {
+            lastChangeCount = pasteboard.changeCount
+            emptyPolls = 0
+        } else if emptyPolls == 0 || emptyPolls >= Self.maxEmptyPolls {
+            return
+        }
+        // Some apps (e.g. WhatsApp) clear the clipboard first and write to it only once the content is ready, which
+        // does not change the count again; an empty clipboard is read again on the next polls.
+        guard !(pasteboard.types ?? []).isEmpty else {
+            emptyPolls += 1
+            return
+        }
+        emptyPolls = 0
         add(from: pasteboard)
     }
+
+    /// Polls in a row that found the changed clipboard still empty.
+    private var emptyPolls = 0
+    private static let maxEmptyPolls = 20
 
     /// Records the contents of `pasteboard` (the general one, or a drag's), crediting the frontmost app.
     /// Returns false when there is nothing recordable.

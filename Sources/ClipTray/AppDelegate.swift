@@ -1,5 +1,4 @@
 import AppKit
-import Combine
 import ServiceManagement
 import SwiftUI
 
@@ -16,8 +15,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
     private let areaCapture = AreaCapture()
     private let captureThumbnail = CaptureThumbnail()
     private let plainTextPaste = PlainTextPaste()
-    private var shortcut: TrayShortcut!
-    private var shortcutObserver: AnyCancellable?
     /// Items of the current drag out of the tray, counted in UsageStats if dropped.
     private var draggedItems: [ClipItem] = []
 
@@ -34,13 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
             button.action = #selector(toggleTray(_:))
             button.target = self
         }
-        shortcut = TrayShortcut { [weak self] in
-            guard let self, let button = statusItem.button else { return }
-            toggleTray(button)
-        }
-        shortcutObserver = shortcut.$combo.sink { [weak self] combo in
-            self?.statusItem.button?.toolTip = "ClipTray (\(combo.display))"
-        }
+        statusItem.button?.toolTip = "ClipTray"
         enableLaunchAtLoginOnFirstRun()
         // The area-capture shortcut needs Accessibility to see keys in other apps; ask up front.
         _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
@@ -74,8 +65,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
 
     // MARK: - Tray
 
-    /// Opened by clicking the status item or pressing the tray shortcut anywhere.
-    /// The tray closes on Escape, pasting an item, clicking the status item or pressing the shortcut again,
+    /// Opened by clicking the status item.
+    /// The tray closes on Escape, pasting an item or clicking the status item again,
     /// but not when another app is activated, so items can be dragged out to that app.
     @objc private func toggleTray(_ sender: NSStatusBarButton) {
         if panel != nil {
@@ -84,7 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
         }
         selection.reset()
         let panel = TrayPanel(
-            rootView: TrayView(store: store, selection: selection, usage: usage, shortcut: shortcut, position: position,
+            rootView: TrayView(store: store, selection: selection, usage: usage, position: position,
                              onPaste: { [weak self] in self?.paste($0) },
                              onResetPosition: { [weak self] in self?.panel?.resetPosition() },
                              onClose: { [weak self] in self?.closeTray() },
@@ -122,7 +113,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
     }
 
     private func closeTray() {
-        shortcut.cancelRecording()
         panel?.orderOut(nil)
         panel = nil
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
@@ -132,7 +122,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
     /// Arrow keys move the selection, Return pastes, Escape clears the search, then closes. Other keys go to the
     /// search field, as do ←/→ with a modifier.
     private func handleKey(_ event: NSEvent) -> Bool {
-        if shortcut.record(event) { return true }
         // The settings popover is open: Escape closes it, other keys go to it.
         if selection.isShowingSettings {
             if event.keyCode == 53 { selection.isShowingSettings = false }

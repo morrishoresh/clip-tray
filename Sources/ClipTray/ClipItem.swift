@@ -90,13 +90,23 @@ final class ClipItem: ObservableObject, Identifiable {
             var types = item.types
             // Files and folders paste as themselves, never as the name text that comes with them.
             if !urls.isEmpty, let i = types.firstIndex(of: .fileURL) { types.insert(types.remove(at: i), at: 0) }
-            return types.compactMap { type in
+            var reps: [(type: NSPasteboard.PasteboardType, data: Data)] = types.compactMap { type in
                 guard let data = item.data(forType: type) else { return nil }
-                total += data.count
-                hasher.combine(type.rawValue)
-                hasher.combine(data)
                 return (type, data)
             }
+            // iOS and Catalyst apps (e.g. WhatsApp) may put an image only as an archived UIImage, which macOS apps
+            // can't read; its image data is added as a standard type.
+            if !reps.contains(where: { UTType($0.type.rawValue)?.conforms(to: .image) == true }),
+               let archived = reps.first(where: { $0.type == Self.uiKitImageType })?.data,
+               let image = Self.imageData(fromArchivedUIImage: archived) {
+                reps.append(image)
+            }
+            for rep in reps {
+                total += rep.data.count
+                hasher.combine(rep.type.rawValue)
+                hasher.combine(rep.data)
+            }
+            return reps
         }
         guard total > 0, total <= Self.maxBytes else { return nil }
         fingerprint = hasher.finalize()
@@ -111,7 +121,7 @@ final class ClipItem: ObservableObject, Identifiable {
         if !fileURLs.isEmpty {
             kind = .files
             thumbnail = NSWorkspace.shared.icon(forFile: fileURLs[0].path)
-        } else if let image = NSImage(pasteboard: pasteboard), image.isValid {
+        } else if let image = NSImage(pasteboard: pasteboard) ?? Self.addedImage(in: representations), image.isValid {
             kind = .image
             imagePixelSize = image.representations.first.map { NSSize(width: $0.pixelsWide, height: $0.pixelsHigh) }
             thumbnail = Self.downscaled(image)
@@ -160,6 +170,28 @@ final class ClipItem: ObservableObject, Identifiable {
 
     /// The link when the text is nothing but one URL (with or without a scheme, e.g. "example.com"),
     /// or, without text, the pasteboard's URL. File URLs and email addresses don't count.
+    private static let uiKitImageType = NSPasteboard.PasteboardType("com.apple.uikit.image")
+
+    /// The image data inside an archived UIImage, with its type: PNG, JPEG or HEIC, as the archive holds it.
+    private static func imageData(fromArchivedUIImage data: Data) -> (type: NSPasteboard.PasteboardType, data: Data)? {
+        guard let archive = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let objects = archive["$objects"] as? [Any] else { return nil }
+        for case let candidate as Data in objects {
+            guard let source = CGImageSourceCreateWithData(candidate as CFData, nil),
+                  let uti = CGImageSourceGetType(source) as String?, CGImageSourceGetCount(source) > 0 else { continue }
+            return (NSPasteboard.PasteboardType(uti), candidate)
+        }
+        return nil
+    }
+
+    /// Image from data added by `imageData(fromArchivedUIImage:)`, which the pasteboard itself does not hold.
+    private static func addedImage(in representations: [[(type: NSPasteboard.PasteboardType, data: Data)]]) -> NSImage? {
+        guard let first = representations.first,
+              first.contains(where: { $0.type == uiKitImageType }),
+              let rep = first.first(where: { UTType($0.type.rawValue)?.conforms(to: .image) == true }) else { return nil }
+        return NSImage(data: rep.data)
+    }
+
     private static func webURL(in pasteboard: NSPasteboard, text: String?) -> URL? {
         guard let text else {
             return pasteboard.string(forType: .URL).flatMap(URL.init(string:)).flatMap { $0.isFileURL ? nil : $0 }

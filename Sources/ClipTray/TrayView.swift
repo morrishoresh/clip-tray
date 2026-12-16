@@ -342,7 +342,6 @@ struct TrayView: View {
     @ObservedObject var selection: TraySelection
     /// Observed so the app order re-sorts when the learned usage is reset.
     @ObservedObject var usage: UsageStats
-    @ObservedObject var shortcut: TrayShortcut
     let position: PanelPosition
     let onPaste: (ClipItem) -> Void
     /// Puts the tray back under the status item after it was dragged elsewhere.
@@ -456,10 +455,6 @@ struct TrayView: View {
                     }
                     Button("Set", action: applyCapacity)
                     Button("Cancel", action: endCapacityEditing)
-                } else if shortcut.isRecording {
-                    Text(shortcut.problem ?? "Press the new shortcut for opening the tray · Esc cancels")
-                        .foregroundColor(shortcut.problem == nil ? .accentColor : .red)
-                    Button("Cancel") { shortcut.cancelRecording() }
                 } else if !store.items.isEmpty {
                     Text(selection.marked.isEmpty ? "⌘-click or ⌘-drag selects · double-click pastes" : "\(selection.marked.count) selected · drag to an app")
                         .foregroundStyle(.tertiary)
@@ -516,21 +511,15 @@ struct TrayView: View {
         .help("Settings")
         .popover(isPresented: $selection.isShowingSettings, arrowEdge: .top) {
             SettingsView(
-                store: store, selection: selection, usage: usage, shortcut: shortcut,
+                store: store, selection: selection, usage: usage,
                 launchAtLogin: $footer.launchAtLogin,
                 setCapacity: setCapacity,
                 onCustomCapacity: {
                     selection.isShowingSettings = false
-                    shortcut.cancelRecording()
                     footer.capacityText = "\(store.capacity)"
                     footer.capacityProblem = nil
                     selection.isEditingCapacity = true
                     DispatchQueue.main.async { focus = .capacity }
-                },
-                onChangeShortcut: {
-                    selection.isShowingSettings = false
-                    endCapacityEditing()
-                    shortcut.startRecording()
                 }
             )
         }
