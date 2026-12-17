@@ -65,11 +65,7 @@ final class SelectionView: NSView {
     override func mouseDown(with event: NSEvent) { capture?.dragBegan() }
     override func mouseDragged(with event: NSEvent) { capture?.dragMoved() }
     override func mouseUp(with event: NSEvent) { capture?.dragEnded() }
-    override func mouseMoved(with event: NSEvent) {
-        NSCursor.crosshair.set()
-        capture?.pointerMoved()
-    }
-    override func cursorUpdate(with event: NSEvent) { NSCursor.crosshair.set() }
+    override func mouseMoved(with event: NSEvent) { capture?.pointerMoved() }
 
     override func layout() {
         super.layout()
@@ -80,7 +76,7 @@ final class SelectionView: NSView {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .cursorUpdate, .activeAlways, .inVisibleRect], owner: self))
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeAlways, .inVisibleRect], owner: self))
     }
 
     /// Redraws from the capture's state: the target under the pointer, or the area being marked.
@@ -140,7 +136,7 @@ final class CaptureHUDModel: ObservableObject {
     @Published var subtitle: String?
 }
 
-/// The pill that follows the pointer while a capture is armed, and the hint bar at the foot of the screen.
+/// The pill that follows the pointer once a capture shows its interface, and the hint bar at the foot of the screen.
 /// Both let mouse events through, so the overlay under them still gets the click.
 final class CaptureHUD {
     private let model = CaptureHUDModel()
@@ -257,7 +253,7 @@ struct CapturePillView: View {
     }
 }
 
-/// How to use the capture, for someone who holds the keys and does not know what comes next.
+/// How to use the capture, for someone who has moved the pointer and does not know what comes next.
 struct CaptureHintView: View {
     @ObservedObject var model: CaptureHUDModel
 

@@ -5,10 +5,11 @@ import AppKit
 /// (desktop, menu bar, Dock). Releasing the mouse captures it as PNG and hands it to `onCapture`.
 /// Releasing the modifier or pressing any key before that cancels.
 ///
-/// After the second press invisible overlays only catch the mouse, so the press and drag don't reach the app
-/// underneath. Once the pointer moves, or the keys stay held a moment, a small pill next to the pointer names what a
-/// click would take (a window, or the screen) and the rest of the screen dims around it. Marking an area dims around it
-/// and shows its size. Held longer still, a hint bar says how it works. See CaptureUI.
+/// The double tap alone shows nothing: invisible overlays only catch the mouse, so the press and drag don't reach the
+/// app underneath, and other shortcuts that start with the same double tap (⌘⌘B) go unnoticed. The interface appears
+/// once the pointer has moved `revealDistance`: a small pill next to it names what a click would take (a window, or
+/// the screen) and the rest of the screen dims around it. Pressing the mouse starts an area, which dims around it and
+/// shows its size. A second after the first movement without a press, a hint bar says how it works. See CaptureUI.
 ///
 /// Watching keys in other apps needs Accessibility; the capture itself needs Screen Recording.
 final class AreaCapture: CaptureOverlayState {
@@ -17,6 +18,8 @@ final class AreaCapture: CaptureOverlayState {
     private static let modifiers: NSEvent.ModifierFlags = [.command, .shift, .option, .control, .function]
     /// A drag shorter than this both ways is a click.
     private static let minDragSize: CGFloat = 4
+    /// How far the pointer must move from where the double tap was made for the interface to appear.
+    static let revealDistance: CGFloat = 6
 
     /// Called on the main thread with the PNG data of a capture.
     var onCapture: ((Data) -> Void)?
@@ -48,11 +51,12 @@ final class AreaCapture: CaptureOverlayState {
     /// The window or screen a click would take, while no area is being marked.
     private(set) var hovered: CaptureTarget?
     private let hud = CaptureHUD()
-    /// Shows the pill once the keys have been held a moment without the pointer moving, and then the hint bar.
-    private var pillTimer: Timer?
+    /// Shows the hint bar once the interface has been up a moment without a press.
     private var hintTimer: Timer?
-    private static let pillDelay: TimeInterval = 0.3
     private static let hintDelay: TimeInterval = 1.0
+    /// The pointer when the double tap armed the capture, and whether it has moved far enough since to show the interface.
+    private var armPoint: NSPoint?
+    private var isRevealed = false
     /// Read once per double tap, when first needed.
     private var windows: [CaptureTarget.Window]?
 
@@ -158,11 +162,8 @@ final class AreaCapture: CaptureOverlayState {
         }
         hud.begin(mode: mode)
         pointer = NSEvent.mouseLocation
-        pillTimer = Self.timer(after: Self.pillDelay) { [weak self] in self?.pointerMoved() }
-        hintTimer = Self.timer(after: Self.hintDelay) { [weak self] in
-            guard let self, dragStart == nil, let pointer else { return }
-            hud.showHint(at: pointer)
-        }
+        armPoint = pointer
+        isRevealed = false
     }
 
     private static func timer(after seconds: TimeInterval, _ fire: @escaping () -> Void) -> Timer {
@@ -173,9 +174,7 @@ final class AreaCapture: CaptureOverlayState {
 
     private func cancel() {
         guard !overlays.isEmpty else { return }
-        pillTimer?.invalidate()
         hintTimer?.invalidate()
-        pillTimer = nil
         hintTimer = nil
         hud.end()
         overlays.forEach { $0.orderOut(nil) }
@@ -185,6 +184,8 @@ final class AreaCapture: CaptureOverlayState {
         dragRect = nil
         selection = nil
         pointer = nil
+        armPoint = nil
+        isRevealed = false
         hovered = nil
         windows = nil
     }
@@ -198,9 +199,22 @@ final class AreaCapture: CaptureOverlayState {
     func pointerMoved() {
         guard !overlays.isEmpty, dragStart == nil else { return }
         let point = NSEvent.mouseLocation
+        if !isRevealed {
+            guard let armPoint, Self.isDeliberate(from: armPoint, to: point) else { return }
+            isRevealed = true
+            hintTimer = Self.timer(after: Self.hintDelay) { [weak self] in
+                guard let self, dragStart == nil, let pointer else { return }
+                hud.showHint(at: pointer)
+            }
+        }
         pointer = point
         hovered = target(at: point)
         refresh()
+    }
+
+    /// Whether the pointer moved from `origin` to `point` far enough to mean it, rather than a touch of the mouse.
+    static func isDeliberate(from origin: NSPoint, to point: NSPoint) -> Bool {
+        hypot(point.x - origin.x, point.y - origin.y) >= revealDistance
     }
 
     func dragBegan() {
