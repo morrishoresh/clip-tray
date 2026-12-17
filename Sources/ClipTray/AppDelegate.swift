@@ -21,10 +21,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
     private let store: ClipboardStore
     private let selection: TraySelection
     /// ⌘⌘ copies the image of an area, window or screen.
-    private let areaCapture = AreaCapture(modifier: .command)
+    private let areaCapture = AreaCapture(modifier: .command, mode: .image)
     /// ⌥⌥ copies the text in an area, window or screen.
-    private let textCapture = AreaCapture(modifier: .option)
+    private let textCapture = AreaCapture(modifier: .option, mode: .text)
     private let captureThumbnail = CaptureThumbnail()
+    private let captureToast = CaptureToast()
     private let plainTextPaste = PlainTextPaste()
     /// Items of the current drag out of the tray, counted in UsageStats if dropped.
     private var draggedItems: [ClipItem] = []
@@ -39,8 +40,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem.button {
             button.image = MenuBarIcon.make()
-            button.action = #selector(toggleTray(_:))
+            button.action = #selector(statusItemClicked(_:))
             button.target = self
+            // A right-click opens the menu; a left-click opens the tray.
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
         statusItem.button?.toolTip = "ClipTray"
         // A saved tray deleted from the Saved tab while open in the temporary tray: saving there makes a new one.
@@ -80,22 +83,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
         try? SMAppService.mainApp.register()
     }
 
-    /// Puts the text read from a ⌥⌥ capture on the clipboard; beeps when the area has no text.
+    /// Puts the text read from a ⌥⌥ capture on the clipboard and shows it near the pointer; beeps and says so when the
+    /// area has no text.
     private func copyText(in png: Data) {
+        let pointer = NSEvent.mouseLocation
+        captureToast.show(.reading, near: pointer)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let text = ContentText.recognizeText(in: png)
-            DispatchQueue.main.async {
-                if text.isEmpty { NSSound.beep() } else { self?.store.addScreenCaptureText(text) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if text.isEmpty {
+                    NSSound.beep()
+                    captureToast.show(.noText, near: pointer)
+                } else {
+                    store.addScreenCaptureText(text)
+                    captureToast.show(.copied(text), near: pointer)
+                }
             }
         }
     }
 
     // MARK: - Tray
 
+    @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
+        if NSApp.currentEvent?.type == .rightMouseUp {
+            showStatusMenu()
+        } else {
+            toggleTray(sender)
+        }
+    }
+
+    /// The menu of a right-click on the status item.
+    private func showStatusMenu() {
+        let menu = NSMenu()
+        menu.addItem(withTitle: panel == nil ? "Open ClipTray" : "Close ClipTray", action: #selector(toggleFromMenu), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit ClipTray", action: #selector(quitFromMenu), keyEquivalent: "q").target = self
+        // Attached only while it is shown, so left-clicks still reach the action.
+        statusItem.menu = menu
+        statusItem.button?.performClick(nil)
+        statusItem.menu = nil
+    }
+
+    @objc private func toggleFromMenu() {
+        if let button = statusItem.button { toggleTray(button) }
+    }
+
+    @objc private func quitFromMenu() {
+        quitFromTray()
+    }
+
+    /// The menu-bar icon, with a dot while the temporary tray is open and taking copies.
+    private func updateStatusIcon() {
+        statusItem.button?.image = MenuBarIcon.make(collecting: tempPanel != nil)
+    }
+
     /// Opened by clicking the status item.
     /// The tray closes on Escape, pasting an item or clicking the status item again,
     /// but not when another app is activated, so items can be dragged out to that app.
-    @objc private func toggleTray(_ sender: NSStatusBarButton) {
+    private func toggleTray(_ sender: NSStatusBarButton) {
         if panel != nil {
             closeTray()
             return
@@ -149,14 +195,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
         keyMonitor = nil
     }
 
-    /// Arrow keys move the selection, Return pastes, Escape clears the search, then closes. Other keys go to the
-    /// search field, as do ←/→ with a modifier.
+    /// Arrow keys move the selection, Return pastes, Escape deselects, then clears the search, then closes.
+    /// ⌘A selects all shown cards, ⌘⌫ deletes the selected ones. Other keys go to the search field, as do ←/→ with a modifier.
     private func handleKey(_ event: NSEvent) -> Bool {
         // Keys for the temporary tray are its own.
         guard event.window === panel else { return false }
-        // The settings popover is open: Escape closes it, other keys go to it.
-        if selection.isShowingSettings {
-            if event.keyCode == 53 { selection.isShowingSettings = false }
+        // A popover (settings, view options) is open: Escape closes it, other keys go to it.
+        if selection.isShowingPopover {
+            if event.keyCode == 53 { selection.closePopovers() }
             return event.keyCode == 53
         }
         // Typing a custom history size: keys go to its field, which applies on Return; Escape closes it.
@@ -176,9 +222,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
         if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "c",
            ((event.window?.firstResponder as? NSTextView)?.selectedRange().length ?? 0) == 0,
            items.indices.contains(selection.index) {
-            store.copy(selection.group(for: items[selection.index], in: store.items))
-            selection.moveByKeyboard(to: 0)
+            selection.copy(selection.group(for: items[selection.index], in: store.items), to: store)
             return true
+        }
+        // ⌘Z takes back a removal while its Undo is showing.
+        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "z", selection.undoLastRemoval() {
+            return true
+        }
+        // ⌘A selects all shown cards while the search field is empty.
+        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "a", selection.query.isEmpty, !items.isEmpty {
+            selection.markAll(items.map(\.id))
+            return true
+        }
+        // ⌘⌫ deletes the selected cards, or the highlighted card while the search field is empty.
+        if modifiers == .command, event.keyCode == 51 || event.keyCode == 117 {
+            if !selection.marked.isEmpty {
+                selection.delete(selection.markedItems(in: store.items), from: store)
+                return true
+            }
+            if selection.query.isEmpty, items.indices.contains(selection.index) {
+                selection.delete([items[selection.index]], from: store)
+                return true
+            }
+            return false
         }
         if modifiers == .command, let action = Self.editActions[event.charactersIgnoringModifiers?.lowercased() ?? ""] {
             // The app has no Edit menu, so the search field gets no edit shortcuts otherwise.
@@ -189,13 +255,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
         case 123: selection.moveByKeyboard(to: max(selection.index - 1, 0))
         case 124: selection.moveByKeyboard(to: min(selection.index + 1, last))
         case 126, 125:
-            if let index = selection.verticalNeighbor(of: selection.index, step: event.keyCode == 126 ? -1 : 1, count: items.count) {
+            if let index = selection.verticalNeighbor(of: selection.index, step: event.keyCode == 126 ? -1 : 1, in: items) {
                 selection.moveByKeyboard(to: index)
             }
         case 36, 76:
             if items.indices.contains(selection.index) { paste(items[selection.index]) }
         case 53:
-            if selection.query.isEmpty { closeTray() } else { selection.query = "" }
+            if !selection.marked.isEmpty {
+                selection.clearMarks()
+            } else if selection.query.isEmpty {
+                closeTray()
+            } else {
+                selection.query = ""
+            }
         default: return false
         }
         return true
@@ -254,6 +326,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
         tempPanel = panel
         selection.isTempTrayOpen = true
         store.copyTarget = { [weak self] in self?.tempStore.add($0) }
+        updateStatusIcon()
     }
 
     private func deleteOpenSavedTray() {
@@ -281,6 +354,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
         tempStore.reset()
         selection.isTempTrayOpen = false
         store.copyTarget = nil
+        updateStatusIcon()
     }
 
     private func dragTempItems(from view: NSView, event: NSEvent) {

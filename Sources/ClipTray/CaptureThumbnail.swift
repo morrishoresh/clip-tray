@@ -201,27 +201,42 @@ final class CaptureThumbnail: NSObject, NSDraggingSource {
 }
 
 /// The capture with rounded corners and a light border; starts a drag and reports the pointer resting on it.
-private final class ThumbnailView: NSView {
+/// A chip says it was copied, and while the pointer is on it, that it can be dragged into an app.
+final class ThumbnailView: NSView {
     private let image: NSImage
     private weak var owner: CaptureThumbnail?
     private var mouseDownEvent: NSEvent?
+    private let scrim = PassthroughView()
+    private let chip = ThumbnailChip()
     private let closeButton = NSButton()
+
+    /// Below this size the chip would cover the capture.
+    private static let chipMinimum = NSSize(width: 96, height: 64)
+    private static let chipInset: CGFloat = 6
 
     init(image: NSImage, owner: CaptureThumbnail) {
         self.image = image
         self.owner = owner
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = 8
+        layer?.cornerRadius = Design.cardRadius
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
         layer?.borderWidth = 1
-        layer?.borderColor = NSColor.white.withAlphaComponent(0.6).cgColor
+        layer?.borderColor = NSColor.white.withAlphaComponent(0.55).cgColor
         layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
         layer?.contents = image
         layer?.contentsGravity = .resizeAspect
 
-        // Shown while the pointer is on the thumbnail.
+        // Darkens the capture a little while the pointer is on it, so the chip and the close button stand out.
+        scrim.wantsLayer = true
+        scrim.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.2).cgColor
+        scrim.alphaValue = 0
+        addSubview(scrim)
+
+        chip.setFrameOrigin(NSPoint(x: Self.chipInset, y: Self.chipInset))
+        addSubview(chip)
+
         let symbol = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Close")?
             .withSymbolConfiguration(.init(pointSize: 16, weight: .semibold)
                 .applying(.init(paletteColors: [.white, NSColor.black.withAlphaComponent(0.55)])))
@@ -235,14 +250,30 @@ private final class ThumbnailView: NSView {
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         addSubview(closeButton)
         NSLayoutConstraint.activate([
-            closeButton.topAnchor.constraint(equalTo: topAnchor, constant: 5),
-            closeButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 5),
+            closeButton.topAnchor.constraint(equalTo: topAnchor, constant: 6),
+            closeButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
         ])
     }
 
-    @objc private func close() { owner?.closeClicked() }
-
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        scrim.frame = bounds
+        chip.isHidden = newSize.width < Self.chipMinimum.width || newSize.height < Self.chipMinimum.height
+    }
+
+    /// The look while the pointer is on the thumbnail, or off it.
+    func setHovered(_ hovered: Bool) {
+        closeButton.isHidden = !hovered
+        chip.show(hovered ? .drag : .copied)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.15
+            scrim.animator().alphaValue = hovered ? 1 : 0
+        }
+    }
+
+    @objc private func close() { owner?.closeClicked() }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -253,12 +284,12 @@ private final class ThumbnailView: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
-        closeButton.isHidden = false
+        setHovered(true)
         owner?.hoverChanged(true)
     }
 
     override func mouseExited(with event: NSEvent) {
-        closeButton.isHidden = true
+        setHovered(false)
         owner?.hoverChanged(false)
     }
 
@@ -274,4 +305,68 @@ private final class ThumbnailView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) { mouseDownEvent = nil }
+}
+
+/// A view that lets every mouse event through to the view under it.
+private final class PassthroughView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// A small dark label on the thumbnail: a symbol and a line of text.
+private final class ThumbnailChip: NSView {
+    enum Content {
+        case copied
+        case drag
+    }
+
+    private let icon = NSImageView()
+    private let label = NSTextField(labelWithString: "")
+    private static let height: CGFloat = 22
+    private static let iconSide: CGFloat = 14
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.74).cgColor
+        layer?.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor
+        layer?.borderWidth = 0.5
+        layer?.cornerRadius = Self.height / 2
+        icon.imageScaling = .scaleProportionallyDown
+        label.font = .systemFont(ofSize: 11, weight: .semibold)
+        label.textColor = .white
+        label.lineBreakMode = .byClipping
+        addSubview(icon)
+        addSubview(label)
+        show(.copied)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func show(_ content: Content) {
+        let symbol: String
+        let tint: NSColor
+        let text: String
+        switch content {
+        case .copied:
+            symbol = "checkmark.circle.fill"
+            tint = .systemGreen
+            text = "Copied"
+        case .drag:
+            symbol = "arrow.up.forward.app"
+            tint = .white
+            text = "Drag into an app"
+        }
+        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
+        icon.contentTintColor = tint
+        label.stringValue = text
+        label.sizeToFit()
+        let iconX: CGFloat = 7
+        let labelX = iconX + Self.iconSide + 4
+        setFrameSize(NSSize(width: (labelX + label.frame.width + 8).rounded(.up), height: Self.height))
+        icon.frame = NSRect(x: iconX, y: (Self.height - Self.iconSide) / 2, width: Self.iconSide, height: Self.iconSide)
+        label.frame.origin = NSPoint(x: labelX, y: ((Self.height - label.frame.height) / 2).rounded())
+    }
 }

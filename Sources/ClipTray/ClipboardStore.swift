@@ -4,7 +4,7 @@ import AppKit
 final class ClipboardStore: ObservableObject {
     @Published private(set) var items: [ClipItem] = []
 
-    private let pasteboard = NSPasteboard.general
+    private let pasteboard: NSPasteboard
     /// Most items kept besides favorites; older ones are dropped. Kept across launches.
     @Published var capacity = UserDefaults.standard.object(forKey: "capacity") as? Int ?? 50 {
         didSet {
@@ -17,13 +17,17 @@ final class ClipboardStore: ObservableObject {
     static let capacityRange = 1...5000
     private var lastChangeCount: Int
     private var timer: Timer?
-    private let history = ClipHistory()
+    private let history: ClipHistory
     private let usage: UsageStats
     /// Extracts the text inside documents and images for search, one item at a time.
     private let indexQueue = DispatchQueue(label: "ContentText", qos: .utility)
 
-    init(usage: UsageStats) {
+    /// `pasteboard` and `history` are the general pasteboard and the saved history, except where a test or preview
+    /// supplies its own.
+    init(usage: UsageStats, pasteboard: NSPasteboard = .general, history: ClipHistory = ClipHistory()) {
         self.usage = usage
+        self.pasteboard = pasteboard
+        self.history = history
         items = history.load()
         lastChangeCount = pasteboard.changeCount
         items.forEach(indexContent)
@@ -207,10 +211,29 @@ final class ClipboardStore: ObservableObject {
         remove([item])
     }
 
-    func remove(_ removed: [ClipItem]) {
+    /// Drops `removed` from the history and returns the ones that were in it, for `restore`.
+    @discardableResult
+    func remove(_ removed: [ClipItem]) -> [ClipItem] {
         let ids = Set(removed.map(\.id))
+        let dropped = items.filter { ids.contains($0.id) }
         items.removeAll { ids.contains($0.id) }
         history.save(items)
+        return dropped
+    }
+
+    /// Puts items dropped by `remove` back, each before the first item that is older, which is where it was
+    /// unless something was copied since.
+    func restore(_ restored: [ClipItem]) {
+        for item in restored where !items.contains(where: { $0.id == item.id }) {
+            items.insert(item, at: items.firstIndex { $0.date < item.date } ?? items.count)
+        }
+        trim()
+        history.save(items)
+    }
+
+    /// Replaces the items without saving them; for previews and tests.
+    func seed(_ seeded: [ClipItem]) {
+        items = seeded
     }
 
     private func moveToFront(_ item: ClipItem) {

@@ -1,8 +1,9 @@
 import AppKit
 
-/// Menu-bar template image: two clip cards fanned out of a tray.
+/// Menu-bar template image: two clip cards fanned out of a tray. With `collecting`, a dot in the corner says that the
+/// temporary tray is open and takes the copies.
 enum MenuBarIcon {
-    static func make() -> NSImage {
+    static func make(collecting: Bool = false) -> NSImage {
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
             NSColor.black.setStroke()
@@ -57,6 +58,15 @@ enum MenuBarIcon {
             rim.lineWidth = 1.5
             rim.lineCapStyle = .round
             rim.stroke()
+
+            if collecting {
+                // Cut a gap around the dot so it stands apart from the cards.
+                let center = NSPoint(x: 14.6, y: 14.6)
+                context.setBlendMode(.clear)
+                NSBezierPath(ovalIn: NSRect(x: center.x - 4.2, y: center.y - 4.2, width: 8.4, height: 8.4)).fill()
+                context.setBlendMode(.normal)
+                NSBezierPath(ovalIn: NSRect(x: center.x - 2.9, y: center.y - 2.9, width: 5.8, height: 5.8)).fill()
+            }
             return true
         }
         image.isTemplate = true

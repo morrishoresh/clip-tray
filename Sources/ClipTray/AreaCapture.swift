@@ -5,12 +5,13 @@ import AppKit
 /// (desktop, menu bar, Dock). Releasing the mouse captures it as PNG and hands it to `onCapture`.
 /// Releasing the modifier or pressing any key before that cancels.
 ///
-/// After the second press nothing is shown: invisible overlays only catch the mouse, so the press and drag
-/// don't reach the app underneath. Once the pointer moves, the window or screen a click would take is tinted.
-/// The cursor and selection rectangle appear once the mouse is pressed.
+/// After the second press invisible overlays only catch the mouse, so the press and drag don't reach the app
+/// underneath. Once the pointer moves, or the keys stay held a moment, a small pill next to the pointer names what a
+/// click would take (a window, or the screen) and the rest of the screen dims around it. Marking an area dims around it
+/// and shows its size. Held longer still, a hint bar says how it works. See CaptureUI.
 ///
 /// Watching keys in other apps needs Accessibility; the capture itself needs Screen Recording.
-final class AreaCapture {
+final class AreaCapture: CaptureOverlayState {
     /// Longest press of the modifier that counts as a tap, and longest pause between the tap and the second press.
     private static let tapInterval: TimeInterval = 0.35
     private static let modifiers: NSEvent.ModifierFlags = [.command, .shift, .option, .control, .function]
@@ -20,6 +21,8 @@ final class AreaCapture {
     /// Called on the main thread with the PNG data of a capture.
     var onCapture: ((Data) -> Void)?
 
+    /// What it copies: the image of the area, or the text in it.
+    let mode: CaptureMode
     /// The modifier tapped twice.
     private let modifier: NSEvent.ModifierFlags
     /// Modifiers that must be up when the modifier is pressed.
@@ -35,12 +38,21 @@ final class AreaCapture {
 
     private var overlays: [NSPanel] = []
     private var dragStart: NSPoint?
-    /// Area being marked, in global screen coordinates (origin at the bottom left of the primary screen).
+    /// From the press to the pointer, while the mouse is down, in global screen coordinates (origin at the bottom left
+    /// of the primary screen). A click is a drag that stays within `minDragSize`.
+    private var dragRect: NSRect?
+    /// Area being marked: `dragRect` once it is more than a click. Until then the target under the press stays shown.
     private(set) var selection: NSRect?
     /// Mouse location during the drag, in global screen coordinates.
     private(set) var pointer: NSPoint?
-    /// Frame of the window or screen a click would take, while no area is being marked.
-    private(set) var highlight: NSRect?
+    /// The window or screen a click would take, while no area is being marked.
+    private(set) var hovered: CaptureTarget?
+    private let hud = CaptureHUD()
+    /// Shows the pill once the keys have been held a moment without the pointer moving, and then the hint bar.
+    private var pillTimer: Timer?
+    private var hintTimer: Timer?
+    private static let pillDelay: TimeInterval = 0.3
+    private static let hintDelay: TimeInterval = 1.0
     /// Read once per double tap, when first needed.
     private var windows: [CaptureTarget.Window]?
 
@@ -48,8 +60,9 @@ final class AreaCapture {
     var isArmed: Bool { !overlays.isEmpty && dragStart == nil }
 
     /// `modifier` is the one tapped twice, e.g. `.command` for ⌘⌘.
-    init(modifier: NSEvent.ModifierFlags) {
+    init(modifier: NSEvent.ModifierFlags, mode: CaptureMode) {
         self.modifier = modifier
+        self.mode = mode
         otherModifiers = Self.modifiers.subtracting(modifier)
     }
 
@@ -143,17 +156,36 @@ final class AreaCapture {
             panel.orderFrontRegardless()
             return panel
         }
+        hud.begin(mode: mode)
+        pointer = NSEvent.mouseLocation
+        pillTimer = Self.timer(after: Self.pillDelay) { [weak self] in self?.pointerMoved() }
+        hintTimer = Self.timer(after: Self.hintDelay) { [weak self] in
+            guard let self, dragStart == nil, let pointer else { return }
+            hud.showHint(at: pointer)
+        }
+    }
+
+    private static func timer(after seconds: TimeInterval, _ fire: @escaping () -> Void) -> Timer {
+        let timer = Timer(timeInterval: seconds, repeats: false) { _ in fire() }
+        RunLoop.main.add(timer, forMode: .common)
+        return timer
     }
 
     private func cancel() {
         guard !overlays.isEmpty else { return }
+        pillTimer?.invalidate()
+        hintTimer?.invalidate()
+        pillTimer = nil
+        hintTimer = nil
+        hud.end()
         overlays.forEach { $0.orderOut(nil) }
         overlays = []
         if dragStart != nil { NSCursor.pop() }
         dragStart = nil
+        dragRect = nil
         selection = nil
         pointer = nil
-        highlight = nil
+        hovered = nil
         windows = nil
     }
 
@@ -163,15 +195,15 @@ final class AreaCapture {
         return CaptureTarget.under(point, windows: windows ?? [])
     }
 
-    fileprivate func pointerMoved() {
+    func pointerMoved() {
         guard !overlays.isEmpty, dragStart == nil else { return }
-        let frame = target(at: NSEvent.mouseLocation)?.frame
-        guard frame != highlight else { return }
-        highlight = frame
-        overlays.forEach { $0.contentView?.needsDisplay = true }
+        let point = NSEvent.mouseLocation
+        pointer = point
+        hovered = target(at: point)
+        refresh()
     }
 
-    fileprivate func dragBegan() {
+    func dragBegan() {
         // Asked here rather than on the double tap, so other uses of ⌘⌘ (e.g. Siri) never bring up the prompt.
         guard CGPreflightScreenCaptureAccess() else {
             cancel()
@@ -179,19 +211,20 @@ final class AreaCapture {
             return
         }
         NSCursor.crosshair.push()
-        highlight = nil
+        hintTimer?.invalidate()
+        hud.hideHint()
         dragStart = NSEvent.mouseLocation
         updateSelection()
     }
 
-    fileprivate func dragMoved() {
+    func dragMoved() {
         updateSelection()
     }
 
-    fileprivate func dragEnded() {
+    func dragEnded() {
         updateSelection()
         var target: CaptureTarget?
-        if let rect = selection, let dragStart {
+        if let rect = dragRect, let dragStart {
             if rect.width < Self.minDragSize, rect.height < Self.minDragSize {
                 target = self.target(at: dragStart)
             } else if rect.width >= Self.minDragSize, rect.height >= Self.minDragSize {
@@ -208,9 +241,23 @@ final class AreaCapture {
         guard let dragStart else { return }
         let point = NSEvent.mouseLocation
         pointer = point
-        selection = NSRect(x: min(dragStart.x, point.x), y: min(dragStart.y, point.y),
-                           width: abs(point.x - dragStart.x), height: abs(point.y - dragStart.y))
-        overlays.forEach { $0.contentView?.needsDisplay = true }
+        let rect = NSRect(x: min(dragStart.x, point.x), y: min(dragStart.y, point.y),
+                          width: abs(point.x - dragStart.x), height: abs(point.y - dragStart.y))
+        dragRect = rect
+        selection = rect.width >= Self.minDragSize || rect.height >= Self.minDragSize ? rect : nil
+        refresh()
+    }
+
+    /// Redraws the overlays and says in the HUD what the click or release would take.
+    private func refresh() {
+        overlays.forEach { ($0.contentView as? SelectionView)?.update() }
+        guard let pointer else { return }
+        if let selection {
+            hud.update(title: "\(Int(selection.width.rounded())) × \(Int(selection.height.rounded()))",
+                       subtitle: "Release to \(mode.action)", near: pointer)
+        } else if let hovered {
+            hud.update(title: hovered.name, subtitle: "Click to \(mode.action)", near: pointer)
+        }
     }
 
     /// Captures to a file rather than with -c, so the clipboard change is not credited to the frontmost app.
@@ -227,55 +274,5 @@ final class AreaCapture {
             DispatchQueue.main.async { self?.onCapture?(data) }
         }
         try? process.run()
-    }
-}
-
-/// Transparent; draws only the marked area, styled like the system's ⌘⇧4 selection:
-/// translucent gray fill, thin light border, and the size next to the pointer.
-/// Before that, tints the window or screen a click would take, as the system's window capture does.
-private final class SelectionView: NSView {
-    weak var capture: AreaCapture?
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) { capture?.dragBegan() }
-    override func mouseDragged(with event: NSEvent) { capture?.dragMoved() }
-    override func mouseUp(with event: NSEvent) { capture?.dragEnded() }
-    override func mouseMoved(with event: NSEvent) { capture?.pointerMoved() }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeAlways, .inVisibleRect], owner: self))
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let window else { return }
-        if let highlight = capture?.highlight {
-            NSColor.systemBlue.withAlphaComponent(0.25).setFill()
-            window.convertFromScreen(highlight).fill()
-        }
-        guard let selection = capture?.selection else { return }
-        let rect = window.convertFromScreen(selection)
-        NSColor(white: 0.5, alpha: 0.3).setFill()
-        rect.fill()
-        NSColor(white: 1, alpha: 0.7).setStroke()
-        let border = NSBezierPath(rect: rect.insetBy(dx: 0.5, dy: 0.5))
-        border.lineWidth = 1
-        border.stroke()
-
-        guard let pointer = capture?.pointer, window.frame.contains(pointer) else { return }
-        let point = window.convertPoint(fromScreen: pointer)
-        let shadow = NSShadow()
-        shadow.shadowColor = NSColor.black.withAlphaComponent(0.8)
-        shadow.shadowBlurRadius = 2
-        shadow.shadowOffset = .zero
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium),
-            .foregroundColor: NSColor.white,
-            .shadow: shadow,
-        ]
-        let label = "\(Int(selection.width.rounded()))\n\(Int(selection.height.rounded()))"
-        let size = (label as NSString).size(withAttributes: attributes)
-        (label as NSString).draw(at: NSPoint(x: point.x + 12, y: point.y - 12 - size.height), withAttributes: attributes)
     }
 }

@@ -1,6 +1,7 @@
+import AppKit
 import SwiftUI
 
-/// Settings popover opened by the footer's gear button.
+/// Settings popover opened by the toolbar's gear button.
 struct SettingsView: View {
     @ObservedObject var store: ClipboardStore
     @ObservedObject var selection: TraySelection
@@ -9,8 +10,11 @@ struct SettingsView: View {
     let setCapacity: (Int) -> Void
     /// Closes the popover and opens the custom history size field in the footer.
     let onCustomCapacity: () -> Void
+    let onQuit: () -> Void
     /// Mirrors `CaptureThumbnail.lifetime`, so the chips update when one is picked.
     @StateObject private var thumbnailSetting = ThumbnailSetting()
+    @StateObject private var permissions = PermissionState()
+
     private var lifetime: TimeInterval {
         get { thumbnailSetting.lifetime }
         nonmutating set { thumbnailSetting.lifetime = newValue }
@@ -18,16 +22,16 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            card {
-                row("Launch at Login", symbol: "power", color: .green) {
+            SettingsCard {
+                SettingsRow("Launch at Login", symbol: "power", color: .green) {
                     Toggle("", isOn: $launchAtLogin)
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .controlSize(.mini)
                 }
             }
-            card {
-                row("History", symbol: "clock.arrow.circlepath", color: .blue, detail: "Items kept besides favorites") {
+            SettingsCard {
+                SettingsRow("History", symbol: "clock.arrow.circlepath", color: .blue, detail: "Items kept besides favorites") {
                     EmptyView()
                 }
                 HStack(spacing: 4) {
@@ -36,22 +40,29 @@ struct SettingsView: View {
                     }
                     Chip(title: "Custom…", selected: false, action: onCustomCapacity)
                 }
-                .padding(.leading, Self.indent)
-                Divider().padding(.leading, Self.indent)
-                row("Tile Size", symbol: "square.grid.2x2.fill", color: .purple, detail: selection.tileSize.label) {
-                    HStack(spacing: 4) {
-                        ForEach(Array(TileSize.allCases.enumerated()), id: \.element) { index, size in
-                            TileSizeButton(side: 8 + CGFloat(index) * 3, selected: selection.tileSize == size) {
-                                selection.tileSize = size
-                            }
-                            .help(size.label)
-                        }
+                .padding(.leading, SettingsRow<EmptyView>.indent)
+                Divider().padding(.leading, SettingsRow<EmptyView>.indent)
+                SettingsRow("Learned Order", symbol: "brain", color: .pink, detail: "Types and apps, most used first") {
+                    Chip(title: "Reset", selected: false) {
+                        usage.reset()
+                        selection.sortFilterKinds()
                     }
+                    .disabled(usage.isEmpty)
                 }
             }
-            card {
-                row("Capture Thumbnail", symbol: "photo.on.rectangle.angled", color: .teal,
-                    detail: lifetime == 0 ? "Off" : "Shown after a ⌘⌘ capture; drag it into an app") {
+            SettingsCard {
+                SettingsRow("Screen Capture", symbol: "camera.viewfinder", color: .teal, detail: "Tap a key twice, hold it, then drag or click") {
+                    EmptyView()
+                }
+                VStack(spacing: 6) {
+                    ShortcutRow(keys: "⌘⌘", title: "Copy an image", detail: "Drag an area, or click a window")
+                    ShortcutRow(keys: "⌥⌥", title: "Copy the text", detail: "The words in the area or window")
+                    ShortcutRow(keys: "⌘⌘ V", title: "Paste as plain text", detail: "Without the formatting")
+                }
+                .padding(.leading, SettingsRow<EmptyView>.indent)
+                Divider().padding(.leading, SettingsRow<EmptyView>.indent)
+                SettingsRow("Thumbnail", symbol: "photo.on.rectangle.angled", color: .teal,
+                            detail: lifetime == 0 ? "Off" : "Stays after a capture; drag it into an app") {
                     EmptyView()
                 }
                 HStack(spacing: 4) {
@@ -62,36 +73,76 @@ struct SettingsView: View {
                         }
                     }
                 }
-                .padding(.leading, Self.indent)
-            }
-            card {
-                row("Learned Order", symbol: "brain", color: .pink, detail: "Types and apps by use") {
-                    Chip(title: "Reset", selected: false) {
-                        usage.reset()
-                        selection.sortFilterKinds()
+                .padding(.leading, SettingsRow<EmptyView>.indent)
+                if !permissions.accessibility || !permissions.screenRecording {
+                    Divider().padding(.leading, SettingsRow<EmptyView>.indent)
+                    VStack(spacing: 6) {
+                        if !permissions.accessibility {
+                            PermissionRow(title: "Accessibility", detail: "Needed for ⌘⌘ and ⌥⌥",
+                                          action: permissions.openAccessibility)
+                        }
+                        if !permissions.screenRecording {
+                            PermissionRow(title: "Screen Recording", detail: "Needed to capture the screen",
+                                          action: permissions.openScreenRecording)
+                        }
                     }
-                    .disabled(usage.isEmpty)
+                    .padding(.leading, SettingsRow<EmptyView>.indent)
                 }
             }
+            HStack {
+                Text("ClipTray")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+                Spacer()
+                BarButton(title: "Quit ClipTray", symbol: "power", action: onQuit)
+            }
+            .padding(.horizontal, 4)
         }
         .padding(12)
-        .frame(width: 330)
+        .frame(width: 340)
+        .onAppear { permissions.refresh() }
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in permissions.refresh() }
+    }
+}
+
+/// Rounded block that groups related rows.
+struct SettingsCard<Content: View>: View {
+    private let content: Content
+
+    init(@ViewBuilder _ content: () -> Content) {
+        self.content = content()
     }
 
-    /// Left edge of a row's text, past its icon.
-    private static let indent: CGFloat = 32
-
-    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8, content: content)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) { content }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
     }
+}
 
-    private func row<Trailing: View>(_ title: String, symbol: String, color: Color, detail: String? = nil,
-                                     @ViewBuilder trailing: () -> Trailing) -> some View {
+/// An icon, a title with a line of detail under it, and controls on the right.
+struct SettingsRow<Trailing: View>: View {
+    /// Left edge of a row's text, past its icon.
+    static var indent: CGFloat { 32 }
+
+    let title: String
+    let symbol: String
+    let color: Color
+    var detail: String?
+    private let trailing: Trailing
+
+    init(_ title: String, symbol: String, color: Color, detail: String? = nil, @ViewBuilder trailing: () -> Trailing) {
+        self.title = title
+        self.symbol = symbol
+        self.color = color
+        self.detail = detail
+        self.trailing = trailing()
+    }
+
+    var body: some View {
         HStack(spacing: 10) {
-            SettingsIcon(symbol: symbol, color: color)
+            SymbolBadge(symbol: symbol, color: color)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.system(size: 12, weight: .medium))
                 if let detail {
@@ -99,75 +150,77 @@ struct SettingsView: View {
                 }
             }
             Spacer(minLength: 8)
-            trailing()
+            trailing
         }
     }
 }
 
-/// White symbol on a rounded square of `color`, as in System Settings.
-private struct SettingsIcon: View {
-    let symbol: String
-    let color: Color
-
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 22, height: 22)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(LinearGradient(colors: [color.opacity(0.8), color], startPoint: .top, endPoint: .bottom)))
-            .shadow(color: .black.opacity(0.15), radius: 0.5, y: 0.5)
-    }
-}
-
-/// Small capsule button; filled with the accent color when `selected`.
-private struct Chip: View {
+/// A shortcut: its keys, what it does, and how to use it.
+private struct ShortcutRow: View {
+    let keys: String
     let title: String
-    let selected: Bool
-    let action: () -> Void
-    @Environment(\.isEnabled) private var isEnabled
+    let detail: String
 
     var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 11, weight: selected ? .semibold : .regular))
-                .lineLimit(1)
-                .fixedSize()
-                .foregroundStyle(selected ? Color.white : Color.primary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Capsule().fill(selected ? Color.accentColor : Color.primary.opacity(0.08)))
-                .contentShape(Capsule())
+        HStack(spacing: 8) {
+            HStack(spacing: 3) {
+                ForEach(keys.split(separator: " ").map(String.init), id: \.self) { KeyCap($0) }
+            }
+            .frame(width: 54, alignment: .leading)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).font(.system(size: 11, weight: .medium))
+                Text(detail).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer(minLength: 0)
         }
-        .buttonStyle(PressStyle())
-        .opacity(isEnabled ? 1 : 0.4)
     }
 }
 
-/// Square drawn at the size of the tile it picks.
-private struct TileSizeButton: View {
-    let side: CGFloat
-    let selected: Bool
+/// A permission the capture needs and ClipTray lacks, with a button that opens its pane in System Settings.
+private struct PermissionRow: View {
+    let title: String
+    let detail: String
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            RoundedRectangle(cornerRadius: side / 4, style: .continuous)
-                .fill(selected ? Color.white : Color.primary.opacity(0.5))
-                .frame(width: side, height: side)
-                .frame(width: 26, height: 26)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(selected ? Color.accentColor : Color.primary.opacity(0.08)))
-                .contentShape(Rectangle())
+        HStack(spacing: 8) {
+            Circle().fill(Color.orange).frame(width: 7, height: 7)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("\(title) is off").font(.system(size: 11, weight: .medium))
+                Text(detail).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Chip(title: "Open Settings", selected: false, action: action)
         }
-        .buttonStyle(PressStyle())
     }
 }
 
-/// Dims while pressed.
-private struct PressStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
+/// Whether the permissions the capture shortcuts need are granted; read again while the popover is open.
+final class PermissionState: ObservableObject {
+    @Published private(set) var accessibility = AXIsProcessTrusted()
+    @Published private(set) var screenRecording = CGPreflightScreenCaptureAccess()
+
+    func refresh() {
+        let trusted = AXIsProcessTrusted(), recording = CGPreflightScreenCaptureAccess()
+        if trusted != accessibility { accessibility = trusted }
+        if recording != screenRecording { screenRecording = recording }
+    }
+
+    func openAccessibility() {
+        // Shows the system prompt, which also adds ClipTray to the list.
+        _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+        open("Privacy_Accessibility")
+    }
+
+    func openScreenRecording() {
+        CGRequestScreenCaptureAccess()
+        open("Privacy_ScreenCapture")
+    }
+
+    private func open(_ pane: String) {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
+            NSWorkspace.shared.open(url)
+        }
     }
 }
 

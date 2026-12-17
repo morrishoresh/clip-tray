@@ -55,8 +55,8 @@ final class TempTrayStore: ObservableObject {
 /// Floating panel for the temporary tray. Its header moves it; dragging anywhere else drags all its items.
 /// ⌘V adds the clipboard's content. Drops from other apps, and cards dragged from the main tray, are added.
 final class TempTrayPanel: NSPanel {
-    static let size = NSSize(width: 340, height: 236)
-    static let headerHeight: CGFloat = 36
+    static let size = NSSize(width: 360, height: 280)
+    static let headerHeight: CGFloat = 48
 
     /// Called once the pointer moves a few points after a mouse-down below the header.
     var onDragAll: ((NSView, NSEvent) -> Void)?
@@ -223,7 +223,8 @@ struct TempTrayView: View {
     static var buttonFrames: [CGRect] = []
 
     private static let columns = 4
-    private static let tile: CGFloat = 60
+    private static let tile: CGFloat = 74
+    private static let spacing: CGFloat = 10
 
     var body: some View {
         VStack(spacing: 0) {
@@ -233,140 +234,175 @@ struct TempTrayView: View {
                 emptyState
             } else {
                 ScrollView {
-                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(Self.tile), spacing: 8), count: Self.columns), spacing: 8) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(Self.tile), spacing: Self.spacing), count: Self.columns),
+                              spacing: Self.spacing) {
                         ForEach(store.items) { item in
-                            TempTile(item: item, side: Self.tile)
-                                .overlay(alignment: .topTrailing) {
-                                    Button { store.remove(item) } label: {
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 7, weight: .heavy))
-                                            .foregroundStyle(.white)
-                                            .frame(width: 15, height: 15)
-                                            .background(Circle().fill(Color.black.opacity(0.55)))
-                                            .overlay(Circle().strokeBorder(Color.white.opacity(0.7), lineWidth: 0.5))
-                                    }
-                                    .buttonStyle(.plain)
-                                    .help("Remove")
-                                    .reportFrame()
-                                    .offset(x: 4, y: -4)
-                                }
-                                .contextMenu { Button("Remove") { store.remove(item) } }
+                            TrayTile(item: item, side: Self.tile) { store.remove(item) }
                         }
                     }
-                    .padding(10)
-                    .padding(.top, 2)
+                    .padding(12)
                 }
-                Text("Drag to drop all \(store.items.count) · copies land here while open")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                    .padding(.bottom, 6)
+                dragStrip
             }
         }
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: Design.panelRadius, style: .continuous)
                 .strokeBorder(Color.accentColor, lineWidth: state.dropTargeted ? 3 : 0)
         )
         .coordinateSpace(name: "temp")
         .onPreferenceChange(ButtonFramesKey.self) { Self.buttonFrames = $0 }
     }
 
+    // MARK: - Header
+
     private var header: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 9) {
             Image(systemName: "tray.and.arrow.down.fill")
                 .foregroundStyle(.white)
-                .font(.system(size: 11, weight: .semibold))
-                .frame(width: 22, height: 22)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(
-                    LinearGradient(colors: [.orange, .pink], startPoint: .topLeading, endPoint: .bottomTrailing)))
-            Text("Temporary Tray")
                 .font(.system(size: 12, weight: .semibold))
-                .lineLimit(1)
-                .fixedSize()
-            if !store.items.isEmpty {
-                Text("\(store.items.count)")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .background(Capsule().fill(Color.primary.opacity(0.08)))
-            }
-            Spacer()
-            if !store.items.isEmpty {
-                Button("Clear") { store.removeAll() }
-                    .buttonStyle(.plain)
+                .frame(width: 28, height: 28)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Design.trayGradient))
+                .shadow(color: .black.opacity(0.2), radius: 1, y: 0.5)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Temporary Tray")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .lineLimit(1)
                     .fixedSize()
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .reportFrame()
+                HStack(spacing: 4) {
+                    // Lit while it takes your copies.
+                    Circle().fill(Color.orange).frame(width: 6, height: 6)
+                    Text(store.items.isEmpty ? "Collecting copies" : "\(store.items.count) \(store.items.count == 1 ? "item" : "items") · collecting")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            }
+            Spacer(minLength: 4)
+            if !store.items.isEmpty {
+                Button { store.removeAll() } label: {
+                    Text("Clear")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .frame(height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .reportFrame()
             }
             if store.hasChanges, !store.items.isEmpty {
                 Button(action: onSave) {
                     Label(store.savedID == nil ? "Save" : "Update", systemImage: "square.and.arrow.down")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .fixedSize()
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(LinearGradient(colors: [.orange, .pink],
-                                                                   startPoint: .leading, endPoint: .trailing)))
+                        .padding(.horizontal, 10)
+                        .frame(height: 24)
+                        .background(Capsule().fill(Design.trayGradient))
                 }
                 .buttonStyle(.plain)
-                .help(store.savedID == nil ? "Save as a tray in the main tray's Saved tab" : "Save the changes to the saved tray")
                 .reportFrame()
             } else if store.savedID != nil {
                 Label("Saved", systemImage: "checkmark")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .fixedSize()
             }
             if store.savedID != nil {
-                Button(action: onDeleteSaved) {
-                    Image(systemName: "trash")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 20, height: 20)
-                        .background(Circle().fill(Color.primary.opacity(0.08)))
-                }
-                .buttonStyle(.plain)
-                .help("Delete Saved Tray")
-                .reportFrame()
+                roundButton("trash", label: "Delete Saved Tray", action: onDeleteSaved)
             }
-            Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 20, height: 20)
-                    .background(Circle().fill(Color.primary.opacity(0.08)))
-            }
-            .buttonStyle(.plain)
-            .reportFrame()
+            roundButton("xmark", label: "Close", action: onClose)
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 12)
         .frame(height: TempTrayPanel.headerHeight)
     }
 
+    private func roundButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Hoverable { hovering in
+            Button(action: action) {
+                Image(systemName: symbol)
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(hovering ? Color.primary : Color.secondary)
+                    .frame(width: 22, height: 22)
+                    .background(Circle().fill(Color.primary.opacity(hovering ? 0.16 : 0.08)))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+        }
+        .accessibilityLabel(label)
+        .reportFrame()
+    }
+
+    // MARK: - Body
+
+    /// Says that the items can be dragged out together, which the whole tray does.
+    private var dragStrip: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "hand.draw")
+                .font(.system(size: 11, weight: .medium))
+            Text("Drag anywhere to take all \(store.items.count) with you")
+                .font(.system(size: 11, weight: .medium))
+        }
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity)
+        .frame(height: 30)
+        .background(Color.primary.opacity(0.05))
+    }
+
     private var emptyState: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 7) {
             Image(systemName: "square.and.arrow.down.on.square")
-                .font(.system(size: 26, weight: .light))
+                .font(.system(size: 28, weight: .light))
                 .foregroundStyle(.secondary)
-            Text("Drop files, drag cards, or ⌘V")
-                .font(.callout)
+            Text("Drop files here, or press ⌘V")
+                .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.secondary)
-            Text("While this tray is open, copies land here, not in the main tray. Closing it empties it; Save keeps it in the main tray's Saved tab.")
-                .font(.caption)
+            Text("Copies you make while this tray is open land here, not in the main tray. Closing it empties it; Save keeps it in the Saved tab.")
+                .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
                 .multilineTextAlignment(.center)
         }
-        .padding(16)
+        .padding(18)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(Color.secondary.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
-                .padding(10)
+                .padding(12)
         )
+    }
+}
+
+/// A tile of the temporary tray; the pointer over it shows a button that removes it.
+private struct TrayTile: View {
+    let item: ClipItem
+    let side: CGFloat
+    let onRemove: () -> Void
+
+    var body: some View {
+        Hoverable { hovering in
+            TempTile(item: item, side: side)
+                .overlay(alignment: .topTrailing) {
+                    if hovering {
+                        Button(action: onRemove) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 7.5, weight: .heavy))
+                                .foregroundStyle(.white)
+                                .frame(width: 17, height: 17)
+                                .background(Circle().fill(Color.black.opacity(0.65)))
+                                .overlay(Circle().strokeBorder(Color.white.opacity(0.7), lineWidth: 0.5))
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Remove")
+                        .reportFrame()
+                        .offset(x: 5, y: -5)
+                    }
+                }
+        }
+        .contextMenu { Button("Remove", action: onRemove) }
     }
 }
 
@@ -395,7 +431,11 @@ struct TempTile: View {
         }
         .frame(width: side, height: side)
         .clipShape(shape)
-        .overlay(shape.strokeBorder(item.kind.color.opacity(0.7), lineWidth: 1.5))
+        .overlay(shape.strokeBorder(Design.hairline, lineWidth: 0.5))
+        .overlay(alignment: .bottomLeading) {
+            // The type, as a small mark in its color, instead of a thick colored edge.
+            Circle().fill(item.kind.color).frame(width: 6, height: 6).padding(4)
+        }
         .shadow(color: .black.opacity(0.15), radius: 1.5, y: 1)
         .help(item.title)
     }

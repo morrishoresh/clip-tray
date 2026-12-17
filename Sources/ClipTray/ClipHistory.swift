@@ -29,10 +29,11 @@ final class ClipHistory {
     /// Items with a file on disk, or one queued to be written.
     private var savedIDs: Set<UUID> = []
 
-    init() {
-        directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    /// Keeps the history in `directory`, Application Support's ClipTray/History by default.
+    init(directory: URL? = nil) {
+        self.directory = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("ClipTray/History", isDirectory: true)
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
     }
 
     private var indexURL: URL { directory.appendingPathComponent("index.plist") }

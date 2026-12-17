@@ -146,19 +146,36 @@ final class ClipItem: ObservableObject, Identifiable {
         }
     }
 
-    var detail: String {
-        let age = RelativeDateTimeFormatter().localizedString(for: date, relativeTo: Date())
+    /// Size or count, without the age: "128 characters", "1920×1080", "Folder".
+    var summary: String {
         switch kind {
-        case .text: return "\(text?.count ?? 0) characters · \(age)"
-        case .url: return age
+        case .text:
+            let count = text?.count ?? 0
+            return "\(count) \(count == 1 ? "character" : "characters")"
+        case .url: return "Link"
         case .image:
-            if let size = imagePixelSize, size.width > 0 { return "\(Int(size.width))×\(Int(size.height)) · \(age)" }
-            return age
+            if let size = imagePixelSize, size.width > 0 { return "\(Int(size.width))×\(Int(size.height))" }
+            return "Image"
         case .files:
             let folders = fileURLs.filter(\.hasDirectoryPath).count
-            if folders == 0 { return age }
-            return (folders == fileURLs.count ? (folders == 1 ? "Folder" : "\(folders) folders") : "\(folders) folders, \(fileURLs.count - folders) files") + " · \(age)"
-        case .other: return age
+            if folders == 0 { return fileURLs.count == 1 ? "File" : "\(fileURLs.count) files" }
+            if folders == fileURLs.count { return folders == 1 ? "Folder" : "\(folders) folders" }
+            return "\(folders) folders, \(fileURLs.count - folders) files"
+        case .other: return "Item"
+        }
+    }
+
+    /// How long ago it was copied, short: "now", "5m", "2h", "3d", then the date.
+    var age: String { Self.age(of: date) }
+
+    static func age(of date: Date) -> String {
+        let seconds = Date().timeIntervalSince(date)
+        switch seconds {
+        case ..<60: return "now"
+        case ..<3600: return "\(Int(seconds / 60))m"
+        case ..<86_400: return "\(Int(seconds / 3600))h"
+        case ..<(7 * 86_400): return "\(Int(seconds / 86_400))d"
+        default: return date.formatted(.dateTime.day().month(.abbreviated))
         }
     }
 
