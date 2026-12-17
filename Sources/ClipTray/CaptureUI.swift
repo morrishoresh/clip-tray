@@ -268,7 +268,7 @@ struct CaptureHintView: View {
             .background(Capsule().fill(Color(nsColor: model.mode.color)))
             step("Drag", "to mark an area")
             step("Click", "a window or the screen")
-            step("Esc", "to cancel")
+            step("Release", "to cancel")
         }
         .foregroundStyle(.white)
         .padding(.leading, 8)
