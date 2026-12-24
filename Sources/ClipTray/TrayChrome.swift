@@ -54,7 +54,7 @@ struct TrayHeader: View {
         .frame(height: 20)
         // Clear of the tray's rounded top edge.
         .padding(.top, 8)
-        .padding(.bottom, 2)
+        .padding(.bottom, 6)
         .animation(.easeOut(duration: 0.15), value: state.closeHovered)
         .animation(.easeOut(duration: 0.15), value: state.resetHovered)
         .animation(.easeOut(duration: 0.15), value: position.topLeft == nil)

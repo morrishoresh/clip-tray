@@ -41,7 +41,7 @@ struct TrayView: View {
     private static let padding: CGFloat = 12
     private static let visibleRows = 3
     /// Header, search field, tabs and footer, kept on screen along with the grid.
-    private static let chromeHeight: CGFloat = 170
+    private static let chromeHeight: CGFloat = 174
     /// Pointer within this distance of the top or bottom of the grid scrolls it, faster nearer the edge.
     private static let edgeZone: CGFloat = 50
     private static let maxScrollSpeed: CGFloat = 900
