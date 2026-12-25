@@ -25,6 +25,8 @@ final class ClipItem: ObservableObject, Identifiable {
     let representations: [[(type: NSPasteboard.PasteboardType, data: Data)]]
     let text: String?
     let fileURLs: [URL]
+    /// Keep the files of attachments copied in Mail on disk while the item exists.
+    private let attachmentTokens: [MailAttachments.Token]
     let sourceName: String?
     let sourceBundleURL: URL?
     let sourceIcon: NSImage?
@@ -84,9 +86,19 @@ final class ClipItem: ObservableObject, Identifiable {
 
         var hasher = Hasher()
         var total = 0
-        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        let attachments = MailAttachments.files(from: pasteboard)
+        let urls = !attachments.isEmpty ? attachments
+            : pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         fileURLs = urls
-        representations = items.map { item in
+        attachmentTokens = MailAttachments.tokens(for: urls)
+        // Mail attachments are kept as files copied in Finder are: the file and its name.
+        let sources = attachments.isEmpty ? items : attachments.map { url in
+            let item = NSPasteboardItem()
+            item.setData(url.dataRepresentation, forType: .fileURL)
+            item.setString(url.lastPathComponent, forType: .string)
+            return item
+        }
+        representations = sources.map { item in
             var types = item.types
             // Files and folders paste as themselves, never as the name text that comes with them.
             if !urls.isEmpty, let i = types.firstIndex(of: .fileURL) { types.insert(types.remove(at: i), at: 0) }
@@ -111,7 +123,10 @@ final class ClipItem: ObservableObject, Identifiable {
         guard total > 0, total <= Self.maxBytes else { return nil }
         fingerprint = hasher.finalize()
 
-        text = pasteboard.string(forType: .string)
+        // Some apps put an empty string next to content of other types.
+        let string = attachments.isEmpty ? pasteboard.string(forType: .string)
+            : attachments.map(\.lastPathComponent).joined(separator: "\n")
+        text = string?.isEmpty == true ? nil : string
         self.id = id
         self.date = date
         self.sourceName = sourceName

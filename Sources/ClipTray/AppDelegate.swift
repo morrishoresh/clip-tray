@@ -50,6 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSDraggingSource {
         savedTrays.onDelete = { [weak self] id in
             if self?.tempStore.savedID == id { self?.tempStore.forgetSaved() }
         }
+        MailAttachments.removeUnused()
         enableLaunchAtLoginOnFirstRun()
         // The area-capture shortcut needs Accessibility to see keys in other apps; ask up front.
         _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
